@@ -1,0 +1,11 @@
+.DS_Store
+.claude/
+node_modules/
+# Each site has its own Google values: copy config.example.php to config.php
+config.php
+# Never commit bank data
+statements/
+*.pdf
+*.csv
+state*.json
+*-import.json

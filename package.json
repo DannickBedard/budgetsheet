@@ -1,0 +1,9 @@
+{
+  "name": "envelope-budget",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/budget.test.mjs",
+    "schema": "node tools/schema.mjs"
+  }
+}

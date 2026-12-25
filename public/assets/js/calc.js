@@ -1,0 +1,171 @@
+// Budget maths. Pure functions over the rows read from the sheet, so they can be tested without Google.
+export const monthOf = (iso) => iso.slice(0, 7);
+export const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+export const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const utc = (iso) => new Date(iso + 'T00:00:00Z');
+const iso = (d) => d.toISOString().slice(0, 10);
+export const addDays = (s, n) => { const d = utc(s); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
+export const addMonths = (s, n) => {
+  const [y, m, d = 1] = s.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m - 1 + n + 1, 0)).getUTCDate();
+  const r = iso(new Date(Date.UTC(y, m - 1 + n, Math.min(d, last))));
+  return s.length === 7 ? r.slice(0, 7) : r;
+};
+export const daysBetween = (a, b) => Math.round((utc(b) - utc(a)) / 86400000);
+
+export const accountEffect = (t) => (t.type === 'income' || t.type === 'refund' ? t.amount : -t.amount);
+/** What a row takes out of envelopes. Interest is excluded: the payment is what uses budget money. */
+export function envelopeSpent(t) {
+  if (t.type === 'interest') return 0;
+  if (!t.envelope && (t.type === 'transfer' || t.type === 'income')) return 0;
+  return t.type === 'income' || t.type === 'refund' ? -t.amount : t.amount;
+}
+
+export function balances(accounts, txs) {
+  const b = Object.fromEntries(accounts.map((a) => [a.name, a.opening_balance || 0]));
+  for (const t of txs) {
+    if (t.account in b) b[t.account] += accountEffect(t);
+    if (t.type === 'transfer' && t.to_account in b) b[t.to_account] += t.amount;
+  }
+  for (const k in b) b[k] = round2(b[k]);
+  return b;
+}
+
+/** Envelope figures for one month (YYYY-MM). */
+export function envelopeMonth(envelopes, budget, txs, month, startMonth) {
+  const inCarry = (m) => m >= startMonth && m < month;
+  const r = Object.fromEntries(envelopes.map((e) => [e.name, { ...e, assigned: 0, spent: 0, carried: 0, funded: false }]));
+  for (const b of budget) {
+    const e = r[b.envelope]; if (!e || !b.month) continue;
+    const m = monthOf(b.month);
+    if (m === month) { e.assigned += b.assigned || 0; e.funded = true; } else if (inCarry(m) && e.carry === 'yes') e.carried += b.assigned || 0;
+  }
+  for (const t of txs) {
+    const e = r[t.envelope]; if (!e) continue;
+    const m = monthOf(t.date);
+    if (m === month) e.spent += envelopeSpent(t); else if (inCarry(m) && e.carry === 'yes') e.carried -= envelopeSpent(t);
+  }
+  return Object.values(r).map((e) => ({ ...e, assigned: round2(e.assigned), spent: round2(e.spent), carried: round2(e.carried), available: round2(e.carried + e.assigned - e.spent) }));
+}
+
+// ---- Periods for statistics
+export function periodStart(date, unit, weekStarts = 'monday') {
+  if (unit === 'year') return date.slice(0, 4) + '-01-01';
+  if (unit === 'month') return date.slice(0, 7) + '-01';
+  const day = utc(date).getUTCDay();
+  return addDays(date, -(weekStarts === 'sunday' ? day : (day + 6) % 7));
+}
+export const shiftPeriod = (start, unit, n) => (unit === 'week' ? addDays(start, 7 * n) : addMonths(start, unit === 'year' ? 12 * n : n));
+
+export function periodStats(txs, start, unit) {
+  const end = shiftPeriod(start, unit, 1);
+  const s = { start, end, income: 0, spent: 0, interest: 0, byEnvelope: {}, count: 0 };
+  for (const t of txs) {
+    if (t.date < start || t.date >= end) continue;
+    s.count++;
+    if (t.type === 'income' && !t.envelope) s.income += t.amount;
+    if (t.type === 'interest') s.interest += t.amount;
+    const out = envelopeSpent(t);
+    if (out) { s.spent += out; s.byEnvelope[t.envelope || ''] = (s.byEnvelope[t.envelope || ''] || 0) + out; }
+  }
+  for (const k of ['income', 'spent', 'interest']) s[k] = round2(s[k]);
+  s.net = round2(s.income - s.spent);
+  return s;
+}
+export const history = (txs, start, unit, n) => Array.from({ length: n }, (_, i) => periodStats(txs, shiftPeriod(start, unit, i - n + 1), unit));
+
+// ---- Debt payoff. Same method as the "Debt plan" tab: minimums first, then everything left to one debt at a time.
+export const MAX_MONTHS = 360;
+export function debtPlan(debts, extra = 0, strategy = 'avalanche', cascade = true) {
+  const list = debts.filter((d) => d.in_plan === 'yes' && d.owed > 0.005).map((d) => ({ account: d.account, rate: d.rate || 0, minimum: d.minimum || 0, owed: d.owed }));
+  list.sort((a, b) => (strategy === 'snowball' ? a.owed - b.owed : b.rate - a.rate) || a.owed - b.owed);
+  const budget = list.reduce((s, d) => s + d.minimum, 0) + (extra || 0);
+  const series = [list.reduce((s, d) => s + d.owed, 0)];
+  const done = {};
+  let interest = 0, month = 0;
+  while (series[month] >= 0.005 && month < MAX_MONTHS) {
+    month++;
+    let pool = budget;
+    for (const d of list) {
+      const i = d.owed * d.rate / 12; interest += i;
+      const pay = Math.min(d.owed + i, d.minimum);
+      d.owed += i - pay; pool -= pay;
+    }
+    if (cascade) for (const d of list) { const pay = Math.min(d.owed, Math.max(0, pool)); d.owed -= pay; pool -= pay; }
+    for (const d of list) if (d.owed < 0.005 && !done[d.account]) done[d.account] = month;
+    series.push(list.reduce((s, d) => s + d.owed, 0));
+  }
+  const never = series[month] >= 0.005;
+  return { months: never ? null : month, shrinking: series[month] < series[0], interest: round2(interest), series, budget: round2(budget), order: list.map((d) => ({ account: d.account, months: done[d.account] || null })) };
+}
+
+export function nextDue(date, frequency) {
+  switch (frequency) {
+    case 'weekly': return addDays(date, 7);
+    case 'every 2 weeks': return addDays(date, 14);
+    case 'twice a month': return Number(date.slice(8)) < 15 ? addDays(date, 15) : addDays(addMonths(date, 1), -15);
+    case 'every 3 months': return addMonths(date, 3);
+    case 'every 6 months': return addMonths(date, 6);
+    case 'yearly': return addMonths(date, 12);
+    default: return addMonths(date, 1);
+  }
+}
+
+// ---- Payday. Same method as the "Pay plan" tab: every pay fills the envelopes with the same share of their monthly target.
+export const PAYS = { weekly: 52, 'every 2 weeks': 26, 'twice a month': 24, monthly: 12 };
+export const LATER = ['every 3 months', 'every 6 months', 'yearly'];
+/** Every payday from one date to another, counted from any known payday. */
+export function payDates(known, frequency, from, until) {
+  const out = [], push = (d) => { if (d >= from && d <= until) out.push(d); }, step = { weekly: 7, 'every 2 weeks': 14 }[frequency];
+  if (step) { for (let d = addDays(known, step * Math.ceil(daysBetween(known, from) / step)); d <= until; d = addDays(d, step)) push(d); return out; }
+  const day = Number(known.slice(8)), endOf = (m) => addDays(addMonths(m, 1) + '-01', -1), first = day === 30 || known === endOf(monthOf(known)) ? 15 : day > 15 ? day - 15 : day;
+  for (let m = addMonths(monthOf(from), -1); m <= monthOf(until); m = addMonths(m, 1)) {
+    if (frequency !== 'twice a month') { push(addMonths(known, (m.slice(0, 4) - known.slice(0, 4)) * 12 + (m.slice(5) - known.slice(5, 7)))); continue; }
+    const last = endOf(m), second = addDays(m + '-01', first + 14); push(addDays(m + '-01', first - 1)); push(first === 15 || second > last ? last : second);
+  }
+  return out;
+}
+/** The month a pay is for: the one that holds the middle of the days it covers. A pay on December 31 is January's money. */
+export const payMonth = (d, frequency) => monthOf(addDays(d, { weekly: 3, monthly: 15 }[frequency] ?? 7));
+
+/**
+ * What to do with a pay. `rows` are this month's envelopes from envelopeMonth(), `pay` is { amount, frequency, date, account }.
+ * `later` says, for each envelope with quarterly or yearly payments, whether the money will be there on every due date.
+ */
+export function payPlan({ pay, rows, bills, txs, accounts, today, startMonth }) {
+  const perYear = PAYS[pay.frequency], until = addDays(today, 366), sum = (a, f) => round2(a.reduce((n, x) => n + f(x), 0));
+  const month = monthOf(today), counts = (d, m = startMonth) => payMonth(d, pay.frequency) >= m;
+  const past = payDates(pay.date, pay.frequency, addDays(today, -70), addDays(today, -1)), coming = payDates(pay.date, pay.frequency, today, until).filter((d) => counts(d));
+  const last = [...past, ...coming.filter((d) => d === today)].filter((d) => counts(d)).at(-1), current = last || coming[0], next = coming.find((d) => d > current);
+  const keptIn = (e) => (e.kept_in && e.kept_in !== pay.account && accounts.some((a) => a.name === e.kept_in) ? e.kept_in : '');
+  const envelopes = rows.map((e) => ({ ...e, perPay: round2((e.target || 0) * 12 / perYear), keptIn: keptIn(e) }));
+  const filled = envelopes.filter((e) => e.perPay), live = bills.filter((b) => b.active !== 'no' && b.next_due);
+  const sends = [...new Set(filled.map((e) => e.keptIn).filter(Boolean))].map((account) => {
+    const inside = filled.filter((e) => e.keptIn === account), amount = sum(inside, (e) => e.perPay);
+    const sent = sum(txs.filter((x) => x.type === 'transfer' && !x.envelope && x.account === pay.account && x.to_account === account && x.date >= current && (!next || x.date < next)), (x) => x.amount);
+    return { account, amount, envelopes: inside, left: Math.max(0, round2(amount - sent)) };
+  });
+  const inside = filled.filter((e) => !e.keptIn), dueNow = [];
+  for (const b of live) {
+    if (b.account !== pay.account || envelopes.find((e) => e.name === b.envelope)?.keptIn) continue;
+    for (let d = b.next_due; next && d < next; d = nextDue(d, b.frequency)) if (d >= current) dueNow.push({ bill: b, due: d, amount: b.amount || 0 });
+  }
+  const keep = { amount: round2(pay.amount - sum(sends, (x) => x.amount)), envelopes: inside, due: dueNow.sort((a, b) => a.due.localeCompare(b.due)), dueTotal: sum(dueNow, (x) => x.amount) };
+  const groups = new Map();
+  for (const b of live.filter((x) => LATER.includes(x.frequency))) {
+    const e = envelopes.find((x) => x.name === b.envelope), key = e ? e.name : '';
+    if (!groups.has(key)) groups.set(key, { envelope: e || null, items: [] });
+    for (let d = b.next_due; d <= until; d = nextDue(d, b.frequency)) groups.get(key).items.push({ bill: b, due: d, amount: b.amount || 0 });
+  }
+  const later = [...groups.values()].filter((g) => g.items.length).map(({ envelope: e, items }) => {
+    const perPay = e?.perPay || 0, saved = e ? round2((month < startMonth ? 0 : e.carried - e.spent) + perPay * past.filter((d) => counts(d, month > startMonth ? month : startMonth)).length) : 0;
+    items.sort((a, b) => a.due.localeCompare(b.due));
+    for (const x of items) {
+      x.needed = sum(items.filter((y) => y.due <= x.due), (y) => y.amount); x.pays = coming.filter((d) => d <= x.due).length;
+      x.missing = Math.max(0, round2(x.needed - saved - perPay * x.pays));
+    }
+    const reach = items.filter((x) => x.pays), need = Math.max(0, ...reach.map((x) => Math.ceil(round2((x.needed - saved) / x.pays * 100)) / 100));
+    return { envelope: e, perPay, saved, items, total: sum(items, (x) => x.amount), need, short: items.find((x) => x.missing > 0.5) || null, worst: items.reduce((m, x) => (x.missing > m.missing ? x : m), items[0]) };
+  }).sort((a, b) => a.items[0].due.localeCompare(b.items[0].due));
+  return { perYear, current, next, arrived: current <= today, sends, keep, later, gap: round2(pay.amount - sum(filled, (e) => e.perPay)) };
+}
