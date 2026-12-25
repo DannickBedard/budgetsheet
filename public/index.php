@@ -7,7 +7,7 @@ $boot = [
     'google' => require is_file("$root/config.php") ? "$root/config.php" : "$root/config.example.php",
     'migrations' => array_map(fn($f) => json_decode(file_get_contents($f), true, 64, JSON_THROW_ON_ERROR), $files),
 ];
-$lang = str_starts_with(strtolower($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? ''), 'fr') ? 'fr' : 'en';
+$lang = strncasecmp($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '', 'fr', 2) === 0 ? 'fr' : 'en'; // works on PHP 7.4, unlike str_starts_with
 $v = fn($f) => "assets/$f?v=" . filemtime(__DIR__ . "/assets/$f");
 
 header('Content-Type: text/html; charset=utf-8');
