@@ -15,6 +15,16 @@ php -S localhost:8080 -t public
 
 To put it online, point the site's document root at `public/`. The other files must stay outside the document root. Use HTTPS, which Google requires.
 
+## Update the live site
+
+The server keeps a copy of this repository's `main` branch, outside the web folder. Once a change is on `main`:
+
+1. In cPanel, open **Git Version Control** and click **Manage** beside the repository.
+2. Open the **Pull or Deploy** tab and click **Update from Remote** to get the latest version from GitHub.
+3. Click **Deploy HEAD Commit** to copy it to the site.
+
+`.cpanel.yml` says what is copied and where; change the folder there to use it for another site. Run `npm test` before you put a change on `main`: cPanel doesn't run the tests. A file deleted here stays on the server until you delete it there.
+
 ## Set up Google sign-in (site owner, once)
 
 People who use the site never do this. You need a Google account. Google changes its menus now and then, so a label may differ a little.
