@@ -80,11 +80,11 @@ async function connect(id) {
 }
 const nowBusy = (text) => { s.busy = text; render(); };
 /** Opens a sheet. Without an ID, or when Google says this site has no access to it yet, the person chooses it in Google's window. */
-const open = (id) => busy(t(auth.ready ? 'opening_' : 'signing'), async () => {
+const open = (id, from = 'welcome') => busy(t(auth.ready ? 'opening_' : 'signing'), async () => {
   await auth.signIn(); nowBusy(t('opening_'));
   if (id) { try { await connect(id); return await enter(); } catch (e) { if (e.message !== 'no-access') throw e; } }
   nowBusy(t(id ? 'allow' : 'choosing'));
-  const picked = await auth.pick(id, lang); if (!picked) { if (id) throw new SheetError('no-access'); s.view = 'welcome'; return; }
+  const picked = await auth.pick(id, lang); if (!picked) { if (id) throw new SheetError('no-access'); s.view = from; return; }
   nowBusy(t('opening_')); await connect(picked); await enter();
 });
 const create = () => busy(t('signing'), async () => {
@@ -268,9 +268,10 @@ const acts = {
   'copy-link': async () => { await navigator.clipboard.writeText(location.origin + location.pathname); toast(t('copied')); },
   draft: () => { const m = draftMigration(s.store.schema, s.store.drift), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(m, null, 2)], { type: 'application/json' })); a.download = `${String(m.version).padStart(4, '0')}_${m.name}.json`; a.click(); },
   demo: () => busy(t('opening_'), async () => { const { fillDemo } = await import('./demo.js'); s.demo = true; s.store = new Store(new MemoryApi(), boot.migrations); await s.store.api.create(t('tryDemo')); await s.store.inspect(); await s.store.upgrade({ ...opts(), starter: false }); await s.store.load(); await fillDemo(s.store, lang); await enter(); }),
-  continue: () => open(s.sheet), create, choose: () => open(),
+  continue: () => open(s.sheet), create, choose: () => open('', s.view),
   'wiz-fill': () => { saved.set('skipFill', ''); startFill(); render(); scrollTo(0, 0); },
   'wiz-skip': () => { if (!s.demo) saved.set('skipFill', '1'); tab.set(null); s.wiz = null; s.view = 'app'; render(); },
+  'wiz-leave': () => { Object.assign(s, { wiz: null, view: 'welcome', error: '' }); render(); scrollTo(0, 0); },
   'wiz-back': () => { W.move(s.wiz, -1); showStep(); },
   'wiz-add': (d) => { W.addRow(s.wiz, d.v); keepWizard(); s.error = ''; render(); root.querySelector(`[name="${d.v}.${s.wiz[d.v].length - 1}.name"]`)?.focus(); },
   'wiz-drop': (d) => { s.wiz[d.v].splice(Number(d.id), 1); keepWizard(); s.error = ''; render(); },
