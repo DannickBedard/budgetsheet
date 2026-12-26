@@ -219,3 +219,15 @@ test('an import that fails can be tried again without duplicates', async (x) => 
   await s.load(); await s.runImport(s.planImport(file)); await s.load();
   assert.deepEqual([s.Accounts.length, s.Envelopes.map((e) => e.name), s.Budget.length, s.settings.monthly_income], [1, ['E'], 1, 9]);
 });
+test('an envelope is unpaid only when a payment is due this month and nothing was paid', () => {
+  const today = '2026-12-10', bill = (o) => ({ envelope: 'Rent', amount: 500, frequency: 'monthly', next_due: '2026-12-28', active: 'yes', ...o });
+  const due = (e, bills, month = '2026-12') => C.unpaid({ name: 'Rent', spent: 0, ...e }, bills, month, today);
+  assert.equal(due({}, [bill()]), 500);
+  assert.equal(due({ spent: 500 }, [bill()]), 0, 'paid');
+  assert.equal(due({ name: 'Groceries' }, [bill()]), 0, 'everyday spending is never unpaid');
+  assert.equal(due({}, [bill({ next_due: '2027-01-28' })]), 0, 'already marked paid');
+  assert.equal(due({}, [bill({ next_due: '2027-08-10', frequency: 'yearly' })]), 0, 'yearly payment due later');
+  assert.equal(due({}, [bill({ active: 'no' })]), 0);
+  assert.equal(due({}, [bill()], '2027-01'), 0, 'a month that has not started');
+  assert.equal(due({}, [bill({ amount: 100, frequency: 'weekly', next_due: '2026-12-15' })]), 300, 'every payment left in the month');
+});

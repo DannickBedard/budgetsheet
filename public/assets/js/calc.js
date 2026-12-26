@@ -48,6 +48,20 @@ export function envelopeMonth(envelopes, budget, txs, month, startMonth) {
   return Object.values(r).map((e) => ({ ...e, assigned: round2(e.assigned), spent: round2(e.spent), carried: round2(e.carried), available: round2(e.carried + e.assigned - e.spent) }));
 }
 
+/**
+ * What is still to pay from an envelope this month, or 0. Only envelopes with a payment due by the end of the month count,
+ * and only while nothing was paid from them: money left in an everyday envelope is good news, not a missed payment.
+ */
+export function unpaid(e, bills, month, today = todayIso()) {
+  if (month > monthOf(today) || e.spent > 0.004) return 0;
+  let due = 0;
+  for (const b of bills) {
+    if (b.envelope !== e.name || b.active === 'no' || !b.next_due) continue;
+    for (let d = b.next_due; monthOf(d) <= month; d = nextDue(d, b.frequency)) due += b.amount || 0;
+  }
+  return round2(due);
+}
+
 // ---- Periods for statistics
 export function periodStart(date, unit, weekStarts = 'monday') {
   if (unit === 'year') return date.slice(0, 4) + '-01-01';

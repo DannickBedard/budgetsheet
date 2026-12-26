@@ -11,8 +11,8 @@ const P = {
 export const icon = (n) => h`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 
 /** The envelope: the note inside sinks as the money is spent. */
-export function envelopeArt(left, total) {
-  const over = left < 0, r = total > 0 ? Math.max(0, Math.min(1, left / total)) : left > 0 ? 1 : 0;
+export function envelopeArt(left, total, unpaid = false) {
+  const over = left < 0 || unpaid, r = total > 0 ? Math.max(0, Math.min(1, left / total)) : left > 0 ? 1 : 0;
   return h`<svg class="env ${over ? 'is-over' : ''}" viewBox="0 0 44 40" aria-hidden="true"><path class="env-back" d="M4 17L22 5l18 12v18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>${r > 0 ? h`<rect class="env-note" x="9" y="${(22 - r * 19).toFixed(1)}" width="26" height="${(12 + r * 19).toFixed(1)}" rx="2"/>` : ''}<path class="env-front" d="M4 17l18 12 18-12v18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>`;
 }
 export const empty = (text, action = '') => h`<div class="empty"><p>${text}</p>${action}</div>`;

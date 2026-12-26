@@ -9,7 +9,7 @@ const label = (k) => (has(k) ? t(k) : k);
 export const debtsWithBalance = (s) => s.store.Debts.map((d) => ({ ...d, _src: d, owed: Math.max(0, -(s.bal[d.account] || 0)) }));
 export const extraOf = (s) => Number(s.store.settings.extra_debt_payment) || 0;
 const planOf = (s) => C.debtPlan(debtsWithBalance(s), extraOf(s), s.store.settings.debt_strategy);
-export const monthData = (s, m) => C.envelopeMonth(activeEnvelopes(s), s.store.Budget, s.store.Transactions, m, C.monthOf(s.store.settings.start_month_iso));
+export const monthData = (s, m) => C.envelopeMonth(activeEnvelopes(s), s.store.Budget, s.store.Transactions, m, C.monthOf(s.store.settings.start_month_iso)).map((e) => ({ ...e, toPay: C.unpaid(e, s.store.Bills, m) }));
 const inMonths = (n) => C.addMonths(C.monthOf(C.todayIso()), n);
 const head = (title, right = '') => h`<header class="top"><h1>${title}</h1>${right}</header>`;
 const pager = (text, unit) => h`<div class="pager"><button class="icon-btn" data-act="shift" data-u="${unit}" data-v="-1" aria-label="${t('prev')}">${icon('left')}</button><strong>${text}</strong><button class="icon-btn" data-act="shift" data-u="${unit}" data-v="1" aria-label="${t('next')}">${icon('right')}</button></div>`;
@@ -22,8 +22,9 @@ function txRow(x, s, dated = false) {
   ${needs ? h`<select class="tag tag-empty" data-chg="quick-envelope" data-id="${x.id}" aria-label="${t('chooseEnvelope')}"><option value="">${t('uncategorised')}</option>${activeEnvelopes(s).map((e) => h`<option>${e.name}</option>`)}</select>` : h`<span class="tag">${x.envelope || label({ income: 'incomeT', transfer: 'transfer', interest: 'interestT', refund: 'refund' }[x.type] || 'noEnvelope')}</span>`}
   <span class="amt ${inn ? 'in' : ''} ${tr ? 'mute' : ''}">${inn ? '+' : ''}${money(x.amount)}</span></li>`;
 }
-const envStatus = (e) => (e.available < 0 ? h`<span class="left is-over"><b>${money(-e.available)}</b><small>${t('over')}</small></span>` : h`<span class="left"><b>${money(e.available)}</b><small>${t('available')}</small></span>`);
-const envRow = (e) => h`<li><button class="envrow" data-act="edit-env" data-id="${e.name}">${envelopeArt(e.available, e.carried + e.assigned)}<span class="envname"><b>${e.name}</b><small>${t('of', { a: money(e.spent), b: money(e.carried + e.assigned) })}${e.carried ? h` · ${t('carriedIn', { a: money(e.carried) })}` : ''}</small></span>${envStatus(e)}</button></li>`;
+// Red means "over budget" for every envelope, and "nothing paid yet" for one with a payment due this month.
+const envStatus = (e) => (e.available < 0 || e.toPay ? h`<span class="left is-over"><b>${money(e.available < 0 ? -e.available : e.toPay)}</b><small>${t(e.available < 0 ? 'over' : 'toPay')}</small></span>` : h`<span class="left"><b>${money(e.available)}</b><small>${t('available')}</small></span>`);
+const envRow = (e) => h`<li><button class="envrow" data-act="edit-env" data-id="${e.name}">${envelopeArt(e.available, e.carried + e.assigned, e.toPay > 0)}<span class="envname"><b>${e.name}</b><small>${t('of', { a: money(e.spent), b: money(e.carried + e.assigned) })}${e.carried ? h` · ${t('carriedIn', { a: money(e.carried) })}` : ''}</small></span>${envStatus(e)}</button></li>`;
 function dueText(d) { const n = C.daysBetween(C.todayIso(), d); return n < 0 ? h`<span class="late">${icon('warn')}${t('late', { n: -n })}</span>` : n === 0 ? t('dueToday') : n === 1 ? t('dueTomorrow') : n < 15 ? t('dueIn', { n }) : date(d); }
 
 export function debtCounter(s, link) {
