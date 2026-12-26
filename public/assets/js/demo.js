@@ -32,3 +32,24 @@ export async function fillDemo(store, lang = 'en') {
   await store.setSetting('monthly_income', 3280); await store.setSetting('extra_debt_payment', 430); await store.setSetting('start_month', from);
   for (const [k, v] of Object.entries({ pay_amount: 1640, pay_frequency: 'twice a month', pay_date: from, pay_account: C })) await store.setSetting(k, v);
 }
+/** A second, smaller budget for the "Together" page. Each month the partner sends money to `main`. */
+export async function fillPartner(store, main, lang = 'en') {
+  const L = (en, fr) => (lang === 'fr' ? fr : en), today = todayIso(), from = addMonths(monthOf(today) + '-01', -5), C = L('Chequing', 'Compte chèque'), V = 'Mastercard';
+  await store.add('Accounts', [[C, 'chequing', 960], [L('Savings', 'Épargne'), 'savings', 2400], [V, 'credit card', -640]].map(([name, type, opening_balance]) => ({ name, type, institution: 'Demo', opening_balance, opening_date: from, active: 'yes', note: '' })));
+  const food = L('Groceries', 'Épicerie'), fuel = L('Fuel', 'Essence'), fun = L('Hobbies', 'Loisirs'), phone = L('Phone', 'Téléphone'), share = L('Shared bills', 'Factures communes');
+  const E = [[share, 700], [food, 260], [fuel, 140], [phone, 55], [fun, 120]], T = [], B = [], sent = [];
+  await store.add('Envelopes', E.map(([name, target]) => ({ name, group: '', kind: name === fun ? 'want' : 'need', target, carry: 'no', active: 'yes', note: '', kept_in: '' })));
+  const row = (list, date, type, account, payee, amount, envelope = '') => { if (date <= today) list.push({ id: `demo-b${T.length}-${sent.length}`, date, type, account, to_account: '', payee, amount, envelope, note: '', import_ref: '', updated_at: '' }); };
+  for (let i = 0; i < 6; i++) {
+    const m = addMonths(from, i), d = (n) => addDays(m, n - 1);
+    for (const [envelope, assigned] of E) B.push({ month: m, envelope, assigned, note: '' });
+    row(T, d(4), 'income', C, L('Clinic', 'Clinique'), 1180); row(T, d(18), 'income', C, L('Clinic', 'Clinique'), 1180);
+    row(T, d(5), 'expense', C, L('Transfer to the shared account', 'Virement au compte commun'), 700, share); row(sent, d(5), 'income', main.Accounts[0].name, 'Alex', 700);
+    for (const k of [6, 13, 20]) row(T, d(k), 'expense', V, 'Maxi', 62 + k + i * 2, food);
+    row(T, d(11), 'expense', V, 'Petro', 58 + i, fuel); row(T, d(8), 'expense', V, 'Telco', 51.74, phone); row(T, d(15), 'expense', V, L('Craft shop', 'Boutique d’artisanat'), 34 + i * 9, fun);
+    if (d(24) <= today) T.push({ id: `demo-b-pay${i}`, date: d(24), type: 'transfer', account: C, to_account: V, payee: `${C} → ${V}`, amount: 480, envelope: '', note: '', import_ref: '', updated_at: '' });
+  }
+  await store.add('Transactions', T); await store.add('Budget', B); await main.add('Transactions', sent);
+  for (const [k, v] of Object.entries({ monthly_income: 2360, start_month: from, pay_amount: 1180, pay_frequency: 'every 2 weeks', pay_date: addDays(from, 3), pay_account: C, between_payees: L('shared account', 'compte commun') })) await store.setSetting(k, v);
+  await main.setSetting('between_payees', 'Alex');
+}

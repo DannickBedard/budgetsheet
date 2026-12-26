@@ -114,16 +114,44 @@ export function envelopes(s) {
 }
 
 const periodTitle = (d, u) => (u === 'week' ? t('weekOf', { d: date(d) }) : u === 'month' ? monthName(d, true) : d.slice(0, 4));
+function flowCard(hist, u, start, width) {
+  const rows = hist.map((p) => ({ a: p.income, b: Math.max(0, p.spent), start: p.start, on: p.start === start, title: periodTitle(p.start, u), label: u === 'year' ? p.start.slice(0, 4) : date(p.start, u === 'week' ? { day: 'numeric', month: 'numeric' } : { month: 'short' }) }));
+  return h`<section class="card"><div class="card-h"><h2>${t('inOut')}</h2><span class="legend"><i class="k1"></i>${t('income')}<i class="k2"></i>${t('spent')}</span></div>${columns(rows, width)}
+  <details><summary>${t('table')}</summary><table><thead><tr><th>${t('period')}</th><th>${t('income')}</th><th>${t('spent')}</th><th>${t('leftover')}</th></tr></thead><tbody>${[...hist].reverse().map((p) => h`<tr><td>${periodTitle(p.start, u)}</td><td>${money(p.income)}</td><td>${money(p.spent)}</td><td>${money(p.net)}</td></tr>`)}</tbody></table></details></section>`;
+}
+const unitPicker = (u) => segmented(t('period'), [['week', t('week')], ['month', t('month')], ['year', t('year')]], u, 'unit');
+const periods = (u) => (u === 'year' ? 5 : u === 'week' ? 8 : 12);
 export function stats(s, width) {
-  const u = s.unit, st = s.store.settings.week_starts, tx = s.store.Transactions, start = C.periodStart(s.anchor, u, st), hist = C.history(tx, start, u, u === 'year' ? 5 : u === 'week' ? 8 : 12), cur = hist.at(-1), prev = hist.at(-2);
+  const u = s.unit, st = s.store.settings.week_starts, tx = s.store.Transactions, start = C.periodStart(s.anchor, u, st), hist = C.history(tx, start, u, periods(u)), cur = hist.at(-1), prev = hist.at(-2);
   const delta = (k, upGood) => { const d = C.round2(cur[k] - prev[k]); return Math.abs(d) < 1 ? h`<small>${t('samePrev')}</small>` : h`<small class="${(d > 0) === upGood ? 'good' : 'bad'}">${d > 0 ? '▲' : '▼'} ${t('vsPrev', { a: money(Math.abs(d), false) })}</small>`; };
   const parts = Object.entries(cur.byEnvelope).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]), top = parts[0]?.[1] || 1;
-  const rows = hist.map((p) => ({ a: p.income, b: Math.max(0, p.spent), start: p.start, on: p.start === start, title: periodTitle(p.start, u), label: u === 'year' ? p.start.slice(0, 4) : date(p.start, u === 'week' ? { day: 'numeric', month: 'numeric' } : { month: 'short' }) }));
-  return h`${head(t('stats'), segmented(t('period'), [['week', t('week')], ['month', t('month')], ['year', t('year')]], u, 'unit'))}${pager(periodTitle(start, u), 'stats')}
+  return h`${head(t('stats'), unitPicker(u))}${pager(periodTitle(start, u), 'stats')}
   <dl class="tiles four"><div><dt>${t('income')}</dt><dd>${money(cur.income, false)}</dd>${delta('income', true)}</div><div><dt>${t('spent')}</dt><dd>${money(cur.spent, false)}</dd>${delta('spent', false)}</div><div><dt>${t('leftover')}</dt><dd>${money(cur.net, false)}</dd>${delta('net', true)}</div><div><dt>${t('interest')}</dt><dd>${money(cur.interest, false)}</dd>${delta('interest', false)}</div></dl>
-  <section class="card"><div class="card-h"><h2>${t('inOut')}</h2><span class="legend"><i class="k1"></i>${t('income')}<i class="k2"></i>${t('spent')}</span></div>${columns(rows, width)}
-  <details><summary>${t('table')}</summary><table><thead><tr><th>${t('period')}</th><th>${t('income')}</th><th>${t('spent')}</th><th>${t('leftover')}</th></tr></thead><tbody>${[...hist].reverse().map((p) => h`<tr><td>${periodTitle(p.start, u)}</td><td>${money(p.income)}</td><td>${money(p.spent)}</td><td>${money(p.net)}</td></tr>`)}</tbody></table></details></section>
+  ${flowCard(hist, u, start, width)}
   <section class="card"><h2>${t('whereWent')}</h2>${parts.length ? h`<ul class="bars">${parts.map(([n, v]) => h`<li><button data-act="drill" data-id="${n || '-'}" data-from="${cur.start}" data-until="${cur.end}"><span>${n || t('noEnvelope')}</span><b>${money(v)}</b><i style="width:${(v / top * 100).toFixed(1)}%"></i></button></li>`)}</ul>` : empty(t('nothingSpent'))}</section>`;
+}
+
+/** Me, my partner, or both. Only there once a partner's budget was added. */
+export const whoBar = (s, page) => (s.partner ? h`<div class="who">${segmented(t('whose'), [['me', t('me')], ['partner', s.partner.name], ['both', t('together')]], page === 'together' ? 'both' : s.who, 'who')}</div>` : '');
+export function together(s, width) {
+  const p = s.partner;
+  if (!p.store?.settings) return h`${head(t('together'))}<section class="card">${empty(p.error, h`<div class="btns"><button class="btn primary" data-act="who" data-v="both">${t('retry')}</button><button class="btn" data-act="couple-add" data-v="have">${t('choose')}</button></div>`)}</section>`;
+  const u = s.unit, start = C.periodStart(s.anchor, u, s.store.settings.week_starts), title = periodTitle(start, u);
+  const g = C.together([[t('me'), s.mine], [p.name, p.store]].map(([name, st]) => ({ name, txs: st.Transactions, accounts: st.Accounts, words: C.wordsOf(st.settings.between_payees) })), start, u, periods(u));
+  const table = (first, cols) => h`<table class="people"><thead><tr><th>${first}</th>${cols.map(([k]) => h`<th>${t(k)}</th>`)}</tr></thead><tbody>${g.people.map((x) => h`<tr><td>${x.name}</td>${cols.map(([, f]) => h`<td>${money(f(x), false)}</td>`)}</tr>`)}</tbody><tfoot><tr><td>${t('total')}</td>${cols.map(([, f]) => h`<td>${money(f(g.total), false)}</td>`)}</tr></tfoot></table>`;
+  const between = g.people.flatMap((x) => x.between.map((y) => ({ ...y, who: x.name }))).sort((a, b) => b.date.localeCompare(a.date)), isSet = [s.mine, p.store].some((st) => C.wordsOf(st.settings.between_payees).length), top = g.envelopes[0]?.total || 1;
+  return h`${head(t('together'), unitPicker(u))}${pager(title, 'stats')}<div class="grid2 gap-s">
+  <section class="hero"><h2>${t('bothLeft')}</h2><p class="big">${money(g.total.net, false)}</p><dl><div><dt>${t('income')}</dt><dd>${money(g.total.income, false)}</dd></div><div><dt>${t('spent')}</dt><dd>${money(g.total.spent, false)}</dd></div></dl></section>
+  <section class="card"><h2>${t('byPerson')}</h2>${table(t('person'), [['income', (x) => x.income], ['spent', (x) => x.spent], ['leftover', (x) => x.net]])}</section></div>
+  ${flowCard(g.past, u, start, width)}<div class="grid2 gap-s">
+  <section class="card"><h2>${t('whereWent')}</h2>${g.envelopes.length ? h`<ul class="bars">${g.envelopes.map((e) => h`<li class="bar"><span>${e.name || t('noEnvelope')}<small>${g.people.map((x, i) => [x.name, e.by[i]]).filter(([, v]) => v).map(([n, v], i) => `${i ? ' · ' : ''}${n} ${money(v, false)}`)}</small></span><b>${money(e.total)}</b><i style="width:${(e.total / top * 100).toFixed(1)}%"></i></li>`)}</ul>` : empty(t('nothingSpent'))}</section>
+  <div class="stack"><section class="card"><h2>${t('worth')}</h2>${table(t('today'), [['have', (x) => x.have], ['owedT', (x) => x.owed]])}<p class="mute small-print">${t('coupleJoint')}</p></section>
+  <section class="card"><div class="card-h"><h2>${t('between')}</h2><button class="link" data-act="between">${t(isSet ? 'change' : 'setUpIt')}</button></div><p class="mute">${t(isSet ? 'betweenOut' : 'betweenHelp')}</p>${!isSet ? '' : between.length ? h`<ul class="rows">${between.map((x) => h`<li class="acc slim"><span class="tx-who"><b>${x.payee}</b><small>${date(x.date)} · ${x.who}</small></span><span class="amt mute">${x.type === 'expense' || x.type === 'transfer' ? '' : '+'}${money(x.amount)}</span></li>`)}</ul>` : empty(t('betweenNone'))}</section></div></div>`;
+}
+function coupleCard(s) {
+  const p = s.partner, st = p?.store;
+  return h`<section class="card span2"><h2>${t('couple')}</h2>${p ? h`<p>${t('coupleWith', { n: p.name })}</p><p class="mute">${t('coupleJoint')}</p><div class="btns"><button class="btn primary" data-act="who" data-v="both">${t('seeBoth')}</button>${s.demo ? '' : h`${st?.url ? h`<a class="btn" target="_blank" rel="noopener" href="${st.url}">${t('openTheirs')}</a>` : ''}<button class="btn danger" data-act="couple-remove">${t('coupleRemove')}</button>`}</div>`
+    : h`<p class="mute">${t('coupleHelp')}</p><div class="btns"><button class="btn primary" data-act="couple-add" data-v="new">${t('coupleNew')}</button><button class="btn" data-act="couple-add" data-v="have">${t('coupleHave')}</button></div><p class="mute small-print">${t('coupleShare')}</p>`}</section>`;
 }
 
 export function planFigures(s, width) {
@@ -145,6 +173,7 @@ export function settings(s) {
   <section class="card"><h2>${t('sheet')}</h2><p><b>${st.title}</b></p><p class="mute">${t('localOnly')}</p><div class="btns">${s.demo ? '' : h`<a class="btn" target="_blank" rel="noopener" href="${st.url}">${t('openSheet')}</a>`}<button class="btn" data-act="reload">${t('reload')}</button><button class="btn" data-act="disconnect">${t('disconnect')}</button></div>${s.demo ? '' : h`<p class="mute gap">${t('otherDevice')}</p>`}<h2 class="gap">${t('import')}</h2><p class="mute">${t('importHelp')}</p><label class="btn file"><input type="file" accept=".json,application/json" data-chg="import">${t('import')}</label></section>
   <section class="card"><h2>${t('language')}</h2>${segmented(t('language'), [['en', 'English'], ['fr', 'Français']], lang, 'lang')}<h2 class="gap">${t('share')}</h2><p class="mute">${t('shareHelp')}</p><button class="btn" data-act="copy-link">${t('copy')}</button></section>
   <section class="card form"><h2>${t('budgetSettings')}</h2><label class="field"><span>${t('expected')}</span><input inputmode="decimal" value="${v.monthly_income || 0}" data-chg="setting" data-k="monthly_income" data-num="1"></label><label class="field"><span>${t('startMonth')}</span><input type="month" value="${C.monthOf(v.start_month_iso)}" data-chg="setting" data-k="start_month"></label><label class="field"><span>${t('weekStarts')}</span>${select('w', [['monday', t('monday')], ['sunday', t('sunday')]], v.week_starts, 'data-chg="setting" data-k="week_starts"')}</label></section>
+  ${coupleCard(s)}
   <section class="card"><h2>${t('structure')}</h2><p><b>${t('version', { v: st.state.version })}</b> · ${t('upToDate')}</p><ul class="log">${[...st.log].reverse().map((l) => h`<li><b>${l.version}</b><span>${l.description}<small>${l.applied_at}</small></span></li>`)}</ul>${d?.extraColumns.length ? h`<p>${t('extraCols')} ${d.extraColumns.map((c) => `${c.tab}: ${c.header}`).join(', ')}</p><button class="btn" data-act="draft">${t('draft')}</button>` : ''}</section>
   <section class="card span2"><div class="card-h"><h2>${t('rules')}</h2><button class="link" data-act="new-rule">${t('addRule')}</button></div><p class="mute">${t('rulesHelp')}</p><ul class="rows">${st.Rules.map((r) => h`<li><button class="acc" data-act="edit-rule" data-id="${r.contains}"><span class="tx-who"><b>${r.contains}</b><small>${r.payee}</small></span><span class="tag">${r.envelope || r.to_account || label({ income: 'incomeT', transfer: 'transfer' }[r.type] || 'noEnvelope')}</span></button></li>`)}</ul></section></div>`;
 }
@@ -165,5 +194,5 @@ export function gate(s) {
     outdated: () => h`<h1>${t('outdated')}</h1><p>${t('outdatedText', v)}</p><ul class="log">${st.migrations.filter((m) => m.version > v.a).map((m) => h`<li><b>${m.version}</b><span>${m.description}</span></li>`)}</ul><button class="btn primary" data-act="upgrade">${t('update')}</button>`,
     newer: () => h`<h1>${t('newer')}</h1><p>${t('newerText', v)}</p>`,
     broken: () => h`<h1>${t('broken')}</h1><p>${t('brokenText')}</p><ul class="log">${st.drift.missingTabs.map((x) => h`<li><span>${t('missingTab', { t: x })}</span></li>`)}${st.drift.missingColumns.map((c) => h`<li><span>${c.tab}: <b>${c.header}</b></span></li>`)}</ul><div class="btns"><button class="btn primary" data-act="recheck">${t('recheck')}</button>${st.drift.missingTabs.length ? '' : h`<button class="btn" data-act="repair">${t('addBack')}</button>`}</div>` }[st.status]();
-  return h`<main class="welcome gate">${body}${s.error ? h`<p class="error" role="alert">${icon('warn')}${s.error}</p>` : ''}<button class="link" data-act="disconnect">${t('other')}</button></main>`;
+  return h`<main class="welcome gate">${s.who === 'partner' ? h`<p class="mute">${t('sheetNameOf', { n: s.partner.name })}</p>` : ''}${body}${s.error ? h`<p class="error" role="alert">${icon('warn')}${s.error}</p>` : ''}${s.who === 'partner' ? h`<button class="link" data-act="who" data-v="me">${t('backToMine')}</button>` : h`<button class="link" data-act="disconnect">${t('other')}</button>`}</main>`;
 }

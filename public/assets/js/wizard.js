@@ -98,6 +98,6 @@ const screens = {
 export const incomeText = (w) => h`<span>${t('w_monthly')}</span><b>${money(income(w))}</b>`;
 export function view(s) {
   const w = s.wiz, all = steps(w).slice(1), at = all.indexOf(w.step), [title, body, next = t('next')] = screens[w.step](w, s);
-  return h`<main class="welcome wiz"><form data-form="wizard" novalidate>${at >= 0 ? h`<div class="prog" aria-hidden="true">${all.map((_, i) => h`<i class="${i <= at ? 'is-on' : ''}"></i>`)}</div><p class="mute">${t('stepOf', { a: at + 1, b: all.length })}</p>` : ''}<h1 tabindex="-1">${title}</h1>${body}
+  return h`<main class="welcome wiz"><form data-form="wizard" novalidate>${at >= 0 ? h`<div class="prog" aria-hidden="true">${all.map((_, i) => h`<i class="${i <= at ? 'is-on' : ''}"></i>`)}</div><p class="mute">${t('stepOf', { a: at + 1, b: all.length })}</p>` : ''}${s.who === 'partner' ? h`<p class="mute">${t('sheetNameOf', { n: s.partner.name })}</p>` : ''}<h1 tabindex="-1">${title}</h1>${body}
   <p class="error" role="alert" ${s.error ? '' : h`hidden`}>${s.error}</p>${at >= 0 ? h`<div class="wiz-nav"><button type="button" class="btn" data-act="wiz-back">${t('back')}</button><button class="btn primary">${next}</button></div>` : ''}</form></main>`;
 }

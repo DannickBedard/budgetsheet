@@ -15,22 +15,26 @@ const noFilter = () => ({ q: '', account: '', envelope: '', month: '', from: '',
 const tab = { get: () => { try { return JSON.parse(sessionStorage.getItem('wizard')); } catch { return null; } }, set: (v) => { try { v ? sessionStorage.setItem('wizard', JSON.stringify(v)) : sessionStorage.removeItem('wizard'); } catch { /* private mode */ } } };
 const s = { sheet: saved.get('sheet'), canSignIn: !!(boot.google.clientId && boot.google.apiKey), sheetTitle: saved.get('sheetTitle'), view: 'welcome', filter: noFilter(), shown: 100, month: C.monthOf(C.todayIso()), unit: 'month', anchor: C.todayIso(), pending: 0, error: '' };
 const auth = new GoogleAuth(boot.google);
+const savedPartner = () => { try { const { id, name } = JSON.parse(saved.get('partner')); return id ? { id, name } : null; } catch { return null; } };
+Object.assign(s, { who: 'me', mine: null, partner: savedPartner() }); // s.store is the budget on screen: s.mine, or s.partner.store
 const PAGES = ['home', 'payday', 'transactions', 'envelopes', 'stats', 'debts'];
 
 // ---- Rendering
 const width = () => Math.min(root.querySelector('main')?.clientWidth || innerWidth, 1040) - (innerWidth < 720 ? 32 : 48);
 function render() {
+  if (s.store?.settings) setCurrency(s.store.settings.currency || 'CAD');
   if (s.view === 'busy') { root.innerHTML = h`<main class="welcome"><div class="spin" aria-hidden="true"></div><p role="status">${s.busy}</p></main>`; return; }
   if (s.view === 'welcome') { root.innerHTML = V.welcome(s); return; }
   if (s.view === 'wizard') { root.innerHTML = W.view(s); document.title = 'Enveloppe'; return; }
   if (s.view === 'gate') { root.innerHTML = V.gate(s); return; }
-  const page = location.hash.slice(1), name = [...PAGES, 'settings'].includes(page) ? page : 'home';
+  const page = location.hash.slice(1), name = [...PAGES, 'settings', ...(s.partner ? ['together'] : [])].includes(page) ? page : 'home';
+  if (name === 'together' && !s.partner.store?.settings && !s.partner.error) { openBoth(); return; }
   s.bal = C.balances(s.store.Accounts, s.store.Transactions);
   if (!root.querySelector('.nav')) root.innerHTML = '<nav class="nav"></nav><main tabindex="-1"></main><button class="fab" data-act="new-tx"></button>';
   root.querySelector('.nav').innerHTML = h`<a class="brand" href="#home"><img src="assets/icon.svg" alt="" width="30" height="30">Enveloppe</a>${[...PAGES, 'settings'].map((p) => h`<a href="#${p}" class="n-${p}" ${p === name ? h`aria-current="page"` : ''}>${icon(p)}<span>${t(p === 'stats' && innerWidth < 900 ? 'statsShort' : p)}</span></a>`)}<p class="sync" role="status">${syncText()}</p>`;
   const fab = root.querySelector('.fab'); fab.innerHTML = h`${icon('plus')}<span>${t('add')}</span>`; fab.setAttribute('aria-label', t('addTx'));
   const main = root.querySelector('main'); main.className = 'page p-' + name;
-  main.innerHTML = V[name](s, width());
+  main.innerHTML = h`${V.whoBar(s, name)}${V[name](s, width())}`;
   document.title = `${t(name)} · Enveloppe`;
   if (s.page !== name) { s.page = name; scrollTo(0, 0); }
 }
@@ -49,13 +53,13 @@ const say = (e) => (has('err_' + e.message) ? t('err_' + e.message) : e.message)
 async function save(...jobs) {
   s.pending++; render();
   try { await Promise.all(jobs); } catch (e) {
-    try { await loadRows(); } catch { /* keep what is on screen */ }
+    try { await Promise.all([...new Set([s.store, s.mine, s.partner?.store])].filter((x) => x?.settings).map(loadRows)); } catch { /* keep what is on screen */ }
     render(); toast(e.message === 'row-missing' ? say(e) : t('err_save', { e: say(e) }));
   } finally { s.pending--; sync(); }
 }
-async function loadRows() {
-  await s.store.load();
-  const v = s.store.settings; setCurrency(v.currency || 'CAD');
+async function loadRows(st) {
+  await st.load(); st.readAt = Date.now();
+  const v = st.settings;
   v.start_month_iso = typeof v.start_month === 'number' ? new Date(Math.round((v.start_month - 25569) * 864e5)).toISOString().slice(0, 10) : /^\d{4}-\d\d/.test(v.start_month) ? v.start_month.slice(0, 7) + '-01' : C.todayIso().slice(0, 7) + '-01';
   v.pay_date_iso = typeof v.pay_date === 'number' ? serialToIso(v.pay_date) : /^\d{4}-\d\d-\d\d$/.test(v.pay_date) ? v.pay_date : '';
 }
@@ -66,17 +70,19 @@ async function busy(text, job, back) {
 }
 async function enter() {
   if (s.store.status !== 'ok') { s.view = 'gate'; return; }
-  await loadRows();
-  if (!s.demo) { s.sheetTitle = s.store.title; saved.set('sheetTitle', s.sheetTitle); }
-  if (s.store.isNew && !saved.get('skipFill')) startFill(); else { s.view = 'app'; s.wiz = null; tab.set(null); }
+  await loadRows(s.store);
+  if (!s.demo && s.who === 'me') { s.sheetTitle = s.store.title; saved.set('sheetTitle', s.sheetTitle); }
+  if (s.store.isNew && !saved.get(skipKey())) startFill(); else { s.view = 'app'; s.wiz = null; tab.set(null); }
 }
+const skipKey = () => (s.who === 'partner' ? 'skipFill2' : 'skipFill');
 function startFill() { const w = tab.get(); s.wiz = w?.accounts ? w : W.fillStart(s.store); s.view = 'wizard'; }
 async function connect(id) {
   s.demo = false; s.store = null;
   const store = new Store(new GoogleApi(auth, id), boot.migrations);
   await store.inspect();
   if (id !== s.sheet) { s.sheetTitle = store.title; saved.set('sheetTitle', store.title); saved.set('skipFill', ''); }
-  s.store = store; s.sheet = id; s.typed = undefined; saved.set('sheet', id);
+  if (s.partner?.id === id) { s.partner = null; keepPartner(); } // the same sheet can't be both budgets
+  s.store = s.mine = store; s.who = 'me'; s.sheet = id; s.typed = undefined; saved.set('sheet', id);
 }
 const nowBusy = (text) => { s.busy = text; render(); };
 /** Opens a sheet. Without an ID, or when Google says this site has no access to it yet, the person chooses it in Google's window. */
@@ -92,6 +98,39 @@ const create = () => busy(t('signing'), async () => {
   const id = await new GoogleApi(auth).create(t('sheetName')); s.sheet = id; s.sheetTitle = t('sheetName'); saved.set('sheet', id); saved.set('sheetTitle', s.sheetTitle); saved.set('skipFill', ''); // kept right away, so a failure below never leaves a lost sheet
   await connect(id); await s.store.upgrade(opts()); await enter();
 });
+// ---- The partner's budget: a second sheet with the same structure. The Together page reads both.
+const keepPartner = () => saved.set('partner', s.partner ? JSON.stringify({ id: s.partner.id, name: s.partner.name }) : '');
+function use(who) { document.querySelector('.toast')?.remove(); s.who = who; s.store = who === 'partner' ? s.partner.store : s.mine; s.filter = noFilter(); } // an Undo left on screen would act on the wrong budget
+async function partnerJob(text, job) {
+  s.view = 'busy'; s.busy = text; render();
+  try { await job(); if (s.view === 'busy') s.view = 'app'; render(); } catch (e) {
+    const m = e.message === 'no-access' ? t('coupleNoAccess') : say(e); use('me'); s.view = 'app'; if (s.partner) s.partner.error = m; render(); toast(m);
+  }
+}
+async function connectPartner() {
+  const p = s.partner; p.error = ''; p.store = null;
+  const st = new Store(new GoogleApi(auth, p.id), boot.migrations); await st.inspect(); p.store = st;
+}
+const showPartner = async () => { use('partner'); location.hash = 'home'; await enter(); };
+const createPartner = (name) => partnerJob(t('signing'), async () => {
+  await auth.signIn(); nowBusy(t('w_building'));
+  const id = await new GoogleApi(auth).create(t('sheetNameOf', { n: name })); s.partner = { id, name }; keepPartner(); saved.set('skipFill2', '');
+  await connectPartner(); await s.partner.store.upgrade(opts()); await showPartner();
+});
+const choosePartner = (name) => partnerJob(t('choosing'), async () => {
+  await auth.signIn(); const id = await auth.pick('', lang); if (!id) return;
+  if (id === s.sheet) throw new SheetError('same-budget');
+  s.partner = { id, name }; keepPartner(); saved.set('skipFill2', ''); nowBusy(t('opening_')); await connectPartner(); await showPartner();
+});
+/** Reads the partner's sheet again when it was read more than a minute ago: they may be adding to it on their own phone. */
+function openBoth() {
+  const p = s.partner; if (s.demo || (p.store?.settings && Date.now() - p.store.readAt < 60000)) return go('together');
+  return partnerJob(t('opening_'), async () => {
+    if (!p.store?.settings) await connectPartner();
+    if (p.store.status !== 'ok') { use('partner'); s.view = 'gate'; return; }
+    await p.store.queue; await loadRows(p.store); location.hash = 'together';
+  });
+}
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const opts = () => ({ lang, timeZone: zone(), today: C.todayIso() });
 
@@ -262,15 +301,35 @@ const acts = {
   drill: (d) => { if (dlg.open) dlg.close(); s.filter = { ...noFilter(), envelope: d.id, from: d.from, until: d.until }; s.shown = 100; go('transactions'); },
   todo: () => { s.filter = { ...noFilter(), envelope: s.filter.envelope === '-' ? '' : '-' }; render(); }, clear: () => { s.filter = noFilter(); render(); }, 'show-more': () => { s.shown += 200; render(); },
   strategy: (d) => save(s.store.setSetting('debt_strategy', d.v)),
+  who: (d) => {
+    if (d.v === 'both') return openBoth();
+    if (d.v === 'partner' && !s.partner.store?.settings) return partnerJob(t('opening_'), async () => { await connectPartner(); await showPartner(); });
+    use(d.v); s.view = 'app'; go(s.page && s.page !== 'together' ? s.page : 'home');
+  },
+  'couple-add': (d) => form(t(d.v === 'new' ? 'coupleNew' : 'coupleHave'), field(t('coupleName'), text('name', s.partner?.name, { autofocus: '', autocomplete: 'off', maxlength: 30 })), (f, bad) => {
+    const name = f.name.trim(); if (!name) return bad('name', t('err_required'));
+    (d.v === 'new' ? createPartner : choosePartner)(name);
+  }, { ok: t('next') }),
+  'couple-remove': () => { if (!confirm(t('coupleConfirm', { n: s.partner.name }))) return; use('me'); s.partner = null; keepPartner(); saved.set('skipFill2', ''); render(); },
+  between: () => {
+    const both = [['mine', t('me'), s.mine], ['theirs', s.partner.name, s.partner.store]];
+    form(t('between'), h`<p class="mute">${t('betweenHelp')}</p>${both.map(([k, n, st]) => field(t('betweenIn', { n }), text(k, st.settings.between_payees, { autocomplete: 'off' }), t('betweenWords')))}`, (f) => {
+      const jobs = both.filter(([k, , st]) => f[k].trim() !== String(st.settings.between_payees ?? '')).map(([k, , st]) => st.setSetting('between_payees', f[k].trim(), 'Money sent between partners: text found in the payee. Left out of the Together page.'));
+      if (jobs.length) save(...jobs);
+    });
+  },
   lang: (d) => { setLang(d.v); saved.set('lang', d.v); render(); },
   reload: () => busy(t('opening_'), async () => { await s.store.inspect(); await enter(); }),
-  disconnect: () => { if (!s.demo) { for (const k of ['sheet', 'sheetTitle', 'skipFill']) saved.set(k, ''); s.sheet = s.sheetTitle = ''; s.typed = undefined; auth.forget(); } tab.set(null); Object.assign(s, { store: null, wiz: null, view: 'welcome', error: '', demo: false, filter: noFilter() }); history.replaceState(null, '', location.pathname); render(); },
+  disconnect: () => { if (!s.demo) { for (const k of ['sheet', 'sheetTitle', 'skipFill', 'partner', 'skipFill2']) saved.set(k, ''); s.sheet = s.sheetTitle = ''; s.typed = undefined; auth.forget(); } tab.set(null); Object.assign(s, { store: null, mine: null, who: 'me', partner: savedPartner(), wiz: null, view: 'welcome', error: '', demo: false, filter: noFilter() }); history.replaceState(null, '', location.pathname); render(); },
   'copy-link': async () => { await navigator.clipboard.writeText(location.origin + location.pathname); toast(t('copied')); },
   draft: () => { const m = draftMigration(s.store.schema, s.store.drift), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(m, null, 2)], { type: 'application/json' })); a.download = `${String(m.version).padStart(4, '0')}_${m.name}.json`; a.click(); },
-  demo: () => busy(t('opening_'), async () => { const { fillDemo } = await import('./demo.js'); s.demo = true; s.store = new Store(new MemoryApi(), boot.migrations); await s.store.api.create(t('tryDemo')); await s.store.inspect(); await s.store.upgrade({ ...opts(), starter: false }); await s.store.load(); await fillDemo(s.store, lang); await enter(); }),
+  demo: () => busy(t('opening_'), async () => { const { fillDemo, fillPartner } = await import('./demo.js'); s.demo = true;
+    const blank = async () => { const st = new Store(new MemoryApi(), boot.migrations); await st.api.create(t('tryDemo')); await st.inspect(); await st.upgrade({ ...opts(), starter: false }); await st.load(); return st; };
+    s.store = s.mine = await blank(); await fillDemo(s.mine, lang); s.partner = { id: 'demo', name: 'Alex', store: await blank() }; await fillPartner(s.partner.store, s.mine, lang); await loadRows(s.partner.store); use('me'); await enter();
+  }),
   continue: () => open(s.sheet), create, choose: () => open('', s.view),
-  'wiz-fill': () => { saved.set('skipFill', ''); startFill(); render(); scrollTo(0, 0); },
-  'wiz-skip': () => { if (!s.demo) saved.set('skipFill', '1'); tab.set(null); s.wiz = null; s.view = 'app'; render(); },
+  'wiz-fill': () => { saved.set(skipKey(), ''); startFill(); render(); scrollTo(0, 0); },
+  'wiz-skip': () => { if (!s.demo) saved.set(skipKey(), '1'); tab.set(null); s.wiz = null; s.view = 'app'; render(); },
   'wiz-leave': () => { Object.assign(s, { wiz: null, view: 'welcome', error: '' }); render(); scrollTo(0, 0); },
   'wiz-back': () => { W.move(s.wiz, -1); showStep(); },
   'wiz-add': (d) => { W.addRow(s.wiz, d.v); keepWizard(); s.error = ''; render(); root.querySelector(`[name="${d.v}.${s.wiz[d.v].length - 1}.name"]`)?.focus(); },
@@ -329,7 +388,7 @@ document.addEventListener('input', (e) => {
   const live = document.getElementById('wiz-live'); if (live) live.innerHTML = s.wiz.step === 'income' ? W.incomeText(s.wiz) : W.totalText(s.wiz);
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'n' && !e.metaKey && !e.ctrlKey && s.view === 'app' && !dlg.open && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) { e.preventDefault(); txForm(); }
+  if (e.key === 'n' && !e.metaKey && !e.ctrlKey && s.view === 'app' && s.page !== 'together' && !dlg.open && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) { e.preventDefault(); txForm(); }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('g[data-act]')) { e.preventDefault(); acts[e.target.dataset.act](e.target.dataset); }
 });
 // ---- Chart tooltips

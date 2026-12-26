@@ -108,3 +108,8 @@ dialog{width:100%;max-width:none;max-height:94dvh;margin:auto 0 0;padding:0;bord
 .done{display:inline-flex;align-items:center;gap:4px;color:var(--good);font-weight:600;font-size:.88rem;flex:none}.done .i{width:17px;height:17px}.gap-s{margin-top:10px}
 .fund{padding:8px 0 12px}.alert{background:var(--soft);border-radius:14px;padding:12px 14px;margin:2px 0 8px;display:grid;gap:10px;justify-items:start;font-size:.94rem}.alert b{color:var(--bad)}.alert .i{width:16px;height:16px;vertical-align:-3px;margin-right:4px}.alert .btn{background:var(--card)}
 .dates button{display:grid;grid-template-columns:5.2em 1fr auto;gap:10px;align-items:center;width:100%;min-height:40px;font-size:.94rem}.dates time{color:var(--mute)}.dates .tag{display:inline-block;padding:1px 8px;margin-left:4px;vertical-align:middle}.fund .envname b{white-space:normal}.dates button:hover span:not(.tag){text-decoration:underline}
+
+/* Two budgets */
+.who{margin-bottom:16px}.who .seg{display:flex}.who button{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:center}@media (min-width:720px){.who .seg{display:inline-flex}.who button{flex:none;max-width:200px}}
+.p-together+.fab{display:none}.page>.grid2.gap-s{margin-top:14px}.people{font-variant-numeric:tabular-nums;margin-top:6px}.people td:first-child{max-width:9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.people tfoot td{font-weight:700}
+.bar{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:8px 0}.bar small{display:block}

@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { buildSchema, planUpgrade, checkDrift, draftMigration, isoToSerial, serialToIso, columnFormula } from '../public/assets/js/schema.js';
 import { MemoryApi, GoogleApi, sheetIdFrom } from '../public/assets/js/sheets.js';
 import { Store } from '../public/assets/js/store.js';
-import { fillDemo } from '../public/assets/js/demo.js';
+import { fillDemo, fillPartner } from '../public/assets/js/demo.js';
 import * as C from '../public/assets/js/calc.js';
 import * as W from '../public/assets/js/wizard.js';
 import { fakeGoogle, auth, ID } from './fake-google.mjs';
@@ -91,6 +91,24 @@ test('debt plan: known loan, order, and minimums that never finish', () => {
   assert.equal(C.debtPlan(list, 200, 'avalanche').order[0].account, 'high'); assert.equal(C.debtPlan(list, 200, 'snowball').order[0].account, 'low');
   assert.ok(C.debtPlan(list, 200, 'avalanche').interest < C.debtPlan(list, 200, 'snowball').interest);
   assert.equal(C.debtPlan([d('x', 5000, 0.2, 50)]).months, null); assert.ok(!C.debtPlan([d('x', 5000, 0.2, 50)]).shrinking); const slow = C.debtPlan([d('x', 15243.53, 0.087, 117.79)]); assert.deepEqual([slow.months, slow.shrinking], [null, true]); assert.equal(C.debtPlan([]).months, 0);
+});
+test('two budgets together: money sent to each other is counted once', () => {
+  const x = (date, type, payee, amount, envelope = '', account = 'Bank') => ({ date, type, payee, amount, envelope, account }), bank = (opening_balance) => ({ name: 'Bank', opening_balance });
+  const a = { name: 'A', accounts: [bank(100), { name: 'Card', opening_balance: -40 }, { name: 'Old', opening_balance: 999, active: 'no' }], words: C.wordsOf('Account 123, '), txs: [x('2026-12-01', 'income', 'Job', 2000), x('2026-12-02', 'income', 'ACCOUNT 1234', 500), x('2026-12-03', 'expense', 'Shop', 300, 'Food'), x('2026-12-04', 'expense', 'Account 123', 80, 'Household'), x('2026-11-03', 'expense', 'Shop', 50, 'Food')] };
+  const b = { name: 'B', accounts: [bank(10)], words: C.wordsOf('joint'), txs: [x('2026-12-01', 'income', 'Clinic', 1500), x('2026-12-02', 'expense', 'To joint', 500, 'Shared'), x('2026-12-04', 'income', 'From joint', 80), x('2026-12-05', 'expense', 'Shop', 100, 'food ')] };
+  const g = C.together([a, b], '2026-12-01', 'month', 2);
+  assert.deepEqual([g.total.income, g.total.spent, g.total.net], [3500, 400, 3100]); assert.deepEqual(g.people.map((p) => [p.income, p.spent, p.between.length]), [[2000, 300, 2], [1500, 100, 2]]);
+  assert.deepEqual(g.past.map((p) => [p.start, p.income, p.spent]), [['2026-11-01', 0, 50], ['2026-12-01', 3500, 400]]);
+  assert.deepEqual(g.envelopes, [{ name: 'Food', total: 400, by: [300, 100] }]);
+  assert.deepEqual([g.people[0].have, g.people[0].owed, g.people[1].have, g.total.have], [2170, 40, 990, 3160]); // balances keep the money that moved
+  assert.equal(C.together([{ ...a, words: [] }, { ...b, words: [] }], '2026-12-01', 'month', 1).total.income, 4080); assert.deepEqual(C.wordsOf(undefined), []); assert.deepEqual(C.wordsOf(555), ['555']);
+});
+test('a partner has their own sheet, and what to leave out is kept in each one', async () => {
+  const mine = await fresh(migrations, { starter: false }), theirs = await fresh(migrations, { starter: false }); await fillDemo(mine); await fillPartner(theirs, mine); await Promise.all([mine.load(), theirs.load()]);
+  assert.equal(await theirs.inspect(), 'ok'); assert.equal(mine.settings.between_payees, 'Alex'); assert.ok(theirs.Transactions.length > 20 && theirs.Transactions.every((t) => !mine.Transactions.some((y) => y.id === t.id && y.payee === t.payee)));
+  const person = (s) => ({ name: '', txs: s.Transactions, accounts: s.Accounts, words: C.wordsOf(s.settings.between_payees) }), month = C.addMonths(C.monthOf(C.todayIso()), -1) + '-01', g = C.together([person(mine), person(theirs)], month, 'month', 1);
+  assert.equal(g.total.income, 3280 + 2360); assert.deepEqual(g.people.map((p) => p.between.length), [1, 1]);
+  await mine.setSetting('between_payees', 'Alex, 555', 'not used twice'); await mine.load(); assert.equal(mine.Settings.filter((x) => x.key === 'between_payees').length, 1); assert.equal(mine.settings.between_payees, 'Alex, 555');
 });
 test('dates and links', () => {
   for (const x of ['2024-02-29', '2026-12-31', '1999-01-01']) assert.equal(serialToIso(isoToSerial(x)), x);

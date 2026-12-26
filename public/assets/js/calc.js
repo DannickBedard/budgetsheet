@@ -74,6 +74,26 @@ export function periodStats(txs, start, unit) {
 }
 export const history = (txs, start, unit, n) => Array.from({ length: n }, (_, i) => periodStats(txs, shiftPeriod(start, unit, i - n + 1), unit));
 
+// ---- Two budgets seen as one
+/** Text typed in Settings, "Account 123, Alex", as a list to look for. */
+export const wordsOf = (text) => String(text ?? '').toLowerCase().split(',').map((w) => w.trim()).filter(Boolean);
+/**
+ * Adds up the budgets of two people. `people` is [{ name, txs, accounts, words }].
+ * Money they send each other is income in one budget and spending in the other, so rows whose payee has one of the `words` are left out.
+ */
+export function together(people, start, unit, n) {
+  const sum = (a, f) => round2(a.reduce((x, y) => x + f(y), 0)), end = shiftPeriod(start, unit, 1), envelopes = new Map();
+  const each = people.map(({ name, txs, accounts, words }) => {
+    const isBetween = (x) => words.some((w) => (x.payee || '').toLowerCase().includes(w)), live = accounts.filter((a) => a.active !== 'no'), bal = Object.values(balances(live, txs));
+    const past = history(txs.filter((x) => !isBetween(x)), start, unit, n);
+    return { name, past, ...past.at(-1), have: sum(bal, (b) => Math.max(0, b)), owed: sum(bal, (b) => Math.max(0, -b)), between: txs.filter((x) => x.date >= start && x.date < end && isBetween(x) && (envelopeSpent(x) || x.type === 'income')) };
+  });
+  each.forEach((p, i) => { for (const [envelope, v] of Object.entries(p.byEnvelope)) { const k = envelope.trim().toLowerCase(), e = envelopes.get(k) || { name: envelope, total: 0, by: people.map(() => 0) }; e.by[i] = round2(e.by[i] + v); e.total = round2(e.total + v); envelopes.set(k, e); } });
+  const total = Object.fromEntries(['income', 'spent', 'interest', 'net', 'have', 'owed'].map((k) => [k, sum(each, (p) => p[k])]));
+  const past = each[0].past.map((p, i) => ({ start: p.start, end: p.end, ...Object.fromEntries(['income', 'spent', 'net'].map((k) => [k, sum(each, (x) => x.past[i][k])])) }));
+  return { people: each, total, past, envelopes: [...envelopes.values()].filter((e) => e.total > 0).sort((a, b) => b.total - a.total) };
+}
+
 // ---- Debt payoff. Same method as the "Debt plan" tab: minimums first, then everything left to one debt at a time.
 export const MAX_MONTHS = 360;
 export function debtPlan(debts, extra = 0, strategy = 'avalanche', cascade = true) {

@@ -184,10 +184,10 @@ export class Store {
       for (const r of this[tab]) if (r._row > n) r._row--;
     });
   }
-  setSetting(key, value) {
+  setSetting(key, value, description = '') {
     this.settings[key] = value;
     const row = this.Settings.find((s) => s.key === key);
-    return row ? this.update('Settings', row, { value }) : this.add('Settings', { key, value, description: '' });
+    return row ? this.update('Settings', row, { value }) : this.add('Settings', { key, value, description });
   }
   /** Renaming an account or envelope also renames it everywhere it is used. */
   async rename(tab, row, name) {

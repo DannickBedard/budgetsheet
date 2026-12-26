@@ -82,6 +82,17 @@ The **Payday** page says what to do with each pay: what to send to which account
 
 Every pay fills each envelope with the same share of its monthly target (target × 12 ÷ pays per year). A pay counts for the month that holds the middle of the days it covers, so a pay on December 31 is January's money. Give yearly payments their own envelope: everyday spending from the same envelope would use up the money the page counts on. The **Pay plan** tab does the same calculation with formulas.
 
+## Budget for two
+
+**Settings > Budget for two** adds a partner's budget. It is a second Google Sheet with the same structure, so nothing changes in the first one. A switch then appears on every page: **Me**, the partner's name, and **Together**, which adds up both budgets.
+
+- **Create their budget** makes the sheet in your own Google Drive, and you fill in both.
+- **Choose their sheet** is for a partner who has their own Google account on this site. They share their sheet with you as Editor, then you choose it.
+- **Between you two**, on the Together page, says how the money you send each other appears (a name or an account number in the payee). Those rows are left out of that page only, otherwise they would count twice. The text is kept in each sheet's Settings tab, as `between_payees`.
+- Keep a joint account in only one of the two budgets.
+
+The link of the partner's sheet is kept in the browser, so add it again on each device.
+
 ## How the sheet and the site stay in step
 
 The structure of the sheet is defined only by the numbered files in `schema/migrations/`. The site reads those files to know where every column is, to create new sheets, and to upgrade old ones. Each sheet records its version and history in its **Schema log** tab.
