@@ -17,13 +17,19 @@ To put it online, point the site's document root at `public/`. The other files m
 
 ## Update the live site
 
-The server keeps a copy of this repository's `main` branch, outside the web folder. Once a change is on `main`:
+Put the change on `main`. The server keeps a copy of that branch outside the web folder, checks GitHub every 15 minutes, and puts any new version online. Run `npm test` first: the server doesn't run the tests.
 
-1. In cPanel, open **Git Version Control** and click **Manage** beside the repository.
-2. Open the **Pull or Deploy** tab and click **Update from Remote** to get the latest version from GitHub.
-3. Click **Deploy HEAD Commit** to copy it to the site.
+The check is a scheduled task in cPanel > **Cron Jobs**:
 
-`.cpanel.yml` says what is copied and where; change the folder there to use it for another site. Run `npm test` before you put a change on `main`: cPanel doesn't run the tests. A file deleted here stays on the server until you delete it there.
+```bash
+cd "$HOME/repositories/budgetsheet" && { git pull -q --ff-only origin main && /bin/sh tools/deploy.sh new; } >> "$HOME/budget-update.log" 2>&1
+```
+
+`budget-update.log`, in the home folder, gets one line for each update, and any error.
+
+To update right away: in cPanel > **Git Version Control**, click **Manage** beside the repository, then **Pull or Deploy**, **Update from Remote** and **Deploy HEAD Commit**. To stop the automatic updates, delete the scheduled task.
+
+`tools/deploy.sh` says what is copied and where; change the folder there to use it for another site. A file deleted here stays on the server until you delete it there.
 
 ## Set up Google sign-in (site owner, once)
 
