@@ -1,0 +1,39 @@
+{
+ "version": 3,
+ "name": "envelopes_by_pay",
+ "description": "Envelopes can follow each pay instead of each month. Nothing changes until you choose it in Settings",
+ "ops": [
+  {"op":"addTab","tab":"Pays","about":"How much of each pay goes into each envelope, when the envelopes follow your pay. One row per payday and envelope.","rows":3000,"columns":[
+   {"key":"payday","header":"Payday","type":"date","width":100,"note":"The day the pay arrives."},
+   {"key":"envelope","header":"Envelope","type":"text","width":190,"ref":"Envelopes.name"},
+   {"key":"assigned","header":"Assigned","type":"money"},
+   {"key":"note","header":"Note","type":"text","width":220},
+   {"key":"this_pay","header":"This pay","type":"money","guard":"payday","formula":"IF(({payday}>='Pay plan'!$V$2)*({payday}<'Pay plan'!$W$2),{assigned},0)"},
+   {"key":"before","header":"Before this pay","type":"money","width":130,"guard":"payday","formula":"IF(({payday}>='Pay plan'!$X$2)*({payday}<'Pay plan'!$V$2),{assigned},0)"}]},
+  {"op":"addColumn","tab":"Transactions","column":{"key":"period_spent","header":"Spent this period","type":"money","width":110,"guard":"date","formula":"IF(({date}>='Pay plan'!$V$2)*({date}<'Pay plan'!$W$2),{envelope_spent},0)"}},
+  {"op":"renameColumn","tab":"Transactions","key":"prior_spent","from":"Spent before this month","to":"Spent before this period"},
+  {"op":"setFormula","tab":"Transactions","key":"prior_spent","formula":"IF(({date}>='Pay plan'!$X$2)*({date}<'Pay plan'!$V$2),{envelope_spent},0)"},
+  {"op":"renameColumn","tab":"Envelopes","key":"assigned","from":"Assigned this month","to":"Assigned now"},
+  {"op":"setFormula","tab":"Envelopes","key":"assigned","formula":"(1-'Pay plan'!$Y$2)*SUMIF({Budget.key},{setting:current_month}&\"|\"&{name},{Budget.assigned})+'Pay plan'!$Y$2*SUMIF({Pays.envelope},{name},{Pays.this_pay})"},
+  {"op":"renameColumn","tab":"Envelopes","key":"spent","from":"Spent this month","to":"Spent now"},
+  {"op":"setFormula","tab":"Envelopes","key":"spent","formula":"SUMIF({Transactions.envelope},{name},{Transactions.period_spent})"},
+  {"op":"setFormula","tab":"Envelopes","key":"carried","formula":"IF(({carry}=\"yes\")+'Pay plan'!$Y$2*ISNUMBER(MATCH({name}&\"|yes\",{Bills.envelope}&\"|\"&IF({Bills.active}=\"no\",\"no\",\"yes\"),0))>0,(1-'Pay plan'!$Y$2)*SUMIF({Budget.envelope},{name},{Budget.prior_assigned})+'Pay plan'!$Y$2*SUMIF({Pays.envelope},{name},{Pays.before})-SUMIF({Transactions.envelope},{name},{Transactions.prior_spent}),0)"},
+  {"op":"seed","tab":"Settings","row":20,"rows":[
+   {"key":"envelope_period","value":"month","description":{"en":"month = envelopes are filled every month. pay = every pay.","fr":"month = les enveloppes se remplissent chaque mois. pay = à chaque paie."}},
+   {"key":"start_pay","value":null,"_type":"date","description":{"en":"First payday of the envelopes by pay. The site fills it in when you choose \"pay\".","fr":"Premier jour de paie des enveloppes par paie. Le site le remplit quand tu choisis « pay »."}}]},
+  {"op":"cells","tab":"Pay plan","at":"V1","rows":[
+   [{"en":"Envelopes from","fr":"Enveloppes du"},{"en":"Until (not included)","fr":"Jusqu’au (non inclus)"},{"en":"Budget starts","fr":"Début du budget"},{"en":"By pay (1 = yes)","fr":"Par paie (1 = oui)"}],
+   ["=IF($Y$2=1,MAXIFS($R$4:$R$80,$R$4:$R$80,\"<=\"&TODAY()),DATE(YEAR(TODAY()),MONTH(TODAY()),1))",
+    "=IF($Y$2=1,MINIFS($R$4:$R$80,$R$4:$R$80,\">\"&TODAY()),EDATE(DATE(YEAR(TODAY()),MONTH(TODAY()),1),1))",
+    "=IF($Y$2=1,IF(N({setting:start_pay})>0,N({setting:start_pay}),$V$2),DATE(YEAR({setting:start_month}),MONTH({setting:start_month}),1))",
+    "=IF(({setting:envelope_period}=\"pay\")*(N({setting:pay_date})>0)*(N({setting:pay_amount})>0),1,0)"]]},
+  {"op":"fill","tab":"Pay plan","range":"J10:J243","formula":"=IF(N($E10)=0,\"\",IF($Y$2=1,IF($V$2<$X$2,0,SUMIF({Envelopes.name},$G10,{Envelopes.carried})-SUMIF({Envelopes.name},$G10,{Envelopes.spent})+IF(COUNTIFS({Pays.payday},\">=\"&$V$2,{Pays.payday},\"<\"&$W$2)>0,SUMIF({Envelopes.name},$G10,{Envelopes.assigned}),IF($V$2<TODAY(),SUMIF({Envelopes.name},$G10,{Envelopes.per_pay}),0))),IF({setting:current_month}<{setting:start_month_number},0,SUMIF({Envelopes.name},$G10,{Envelopes.carried})-SUMIF({Envelopes.name},$G10,{Envelopes.spent}))+SUMIF({Envelopes.name},$G10,{Envelopes.per_pay})*COUNTIFS($R$4:$R$80,\"<\"&TODAY(),$S$4:$S$80,\">=\"&MAX({setting:current_month},{setting:start_month_number}))))"},
+  {"op":"fill","tab":"Pay plan","range":"K10:K243","formula":"=IF(N($E10)=0,\"\",IF($Y$2=1,COUNTIFS($R$4:$R$80,\">=\"&(TODAY()+IF(COUNTIFS({Pays.payday},\">=\"&$V$2,{Pays.payday},\"<\"&$W$2)>0,1,0)),$R$4:$R$80,\"<=\"&$E10,$R$4:$R$80,\">=\"&$X$2),COUNTIFS($R$4:$R$80,\">=\"&TODAY(),$R$4:$R$80,\"<=\"&$E10,$S$4:$S$80,\">=\"&{setting:start_month_number})))"},
+  {"op":"cells","tab":"Dashboard","at":"A4","rows":[[{"en":"=IF('Pay plan'!$Y$2=1,\"This pay\",\"This month\")","fr":"=IF('Pay plan'!$Y$2=1,\"Cette paie\",\"Ce mois-ci\")"}]]},
+  {"op":"cells","tab":"Dashboard","at":"B5","rows":[["=IF('Pay plan'!$Y$2=1,{setting:pay_amount},{setting:monthly_income})"]]},
+  {"op":"cells","tab":"Dashboard","at":"B8","rows":[["=SUMIFS({Transactions.amount},{Transactions.type},\"income\",{Transactions.date},\">=\"&'Pay plan'!$V$2,{Transactions.date},\"<\"&'Pay plan'!$W$2)"],["=SUM({Transactions.period_spent})"]]},
+  {"op":"style","tab":"Pay plan","range":"V1:Y1","style":"label","wrap":true},
+  {"op":"style","tab":"Pay plan","range":"V2:X2","type":"date"},
+  {"op":"style","tab":"Pay plan","range":"Y2:Y2","type":"int"}
+ ]
+}

@@ -3,7 +3,7 @@
 import { LOG_TAB, buildSchema, planUpgrade, planRepair, checkDrift, quoteTab, colLetter, isoToSerial, serialToIso } from './schema.js';
 import { SheetError } from './sheets.js';
 
-const KEYS = { Transactions: ['id'], Accounts: ['name'], Envelopes: ['name'], Budget: ['month', 'envelope'], Bills: ['name'], Debts: ['account'], Rules: ['contains'], Settings: ['key'] };
+const KEYS = { Transactions: ['id'], Accounts: ['name'], Envelopes: ['name'], Budget: ['month', 'envelope'], Pays: ['payday', 'envelope'], Bills: ['name'], Debts: ['account'], Rules: ['contains'], Settings: ['key'] };
 const TABS = Object.keys(KEYS);
 const isDate = (t) => t === 'date' || t === 'month';
 const isNumber = (t) => t === 'money' || t === 'percent' || t === 'int';
@@ -54,8 +54,9 @@ export class Store {
   at(tab, key) { const c = this.schema.tabs[tab].columns.find((x) => x.key === key); return this.state.tabs[tab].headers.indexOf(c.header); }
 
   async load() {
-    const data = await this.api.read(TABS.map((t) => `${quoteTab(t)}!A:${colLetter(this.state.tabs[t].cols - 1)}`));
-    TABS.forEach((tab, n) => {
+    const here = TABS.filter((t) => this.schema.tabs[t]); for (const t of TABS) this[t] = []; // a sheet of an older version has fewer tabs
+    const data = await this.api.read(here.map((t) => `${quoteTab(t)}!A:${colLetter(this.state.tabs[t].cols - 1)}`));
+    here.forEach((tab, n) => {
       const cols = this.cols(tab).map((c) => [c, this.at(tab, c.key)]);
       this[tab] = data[n].slice(1).map((row, i) => {
         const o = { _row: i + 2 };
@@ -65,7 +66,7 @@ export class Store {
     });
     this.settings = Object.fromEntries(this.Settings.map((s) => [s.key, s.value]));
     this.Transactions = this.Transactions.filter((t) => t.date && t.amount !== null);
-    this.Budget = this.Budget.filter((b) => b.month);
+    this.Budget = this.Budget.filter((b) => b.month); this.Pays = this.Pays.filter((b) => b.payday);
     await this.#giveIds();
   }
   #parse(v, type) {
@@ -192,7 +193,7 @@ export class Store {
   /** Renaming an account or envelope also renames it everywhere it is used. */
   async rename(tab, row, name) {
     const old = row.name;
-    const uses = { Accounts: [['Transactions', 'account'], ['Transactions', 'to_account'], ['Bills', 'account'], ['Bills', 'to_account'], ['Debts', 'account'], ['Rules', 'to_account'], ['Envelopes', 'kept_in']], Envelopes: [['Transactions', 'envelope'], ['Budget', 'envelope'], ['Bills', 'envelope'], ['Rules', 'envelope']] }[tab];
+    const uses = { Accounts: [['Transactions', 'account'], ['Transactions', 'to_account'], ['Bills', 'account'], ['Bills', 'to_account'], ['Debts', 'account'], ['Rules', 'to_account'], ['Envelopes', 'kept_in']], Envelopes: [['Transactions', 'envelope'], ['Budget', 'envelope'], ['Pays', 'envelope'], ['Bills', 'envelope'], ['Rules', 'envelope']] }[tab];
     row.name = name;
     for (const [t, k] of uses) for (const r of this[t]) if (r[k] === old) r[k] = name;
     return this.#enqueue(async () => {
