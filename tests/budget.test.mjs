@@ -13,6 +13,7 @@ const dir = new URL('../schema/migrations/', import.meta.url);
 const migrations = readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => JSON.parse(readFileSync(new URL(f, dir))));
 const latest = migrations.at(-1).version;
 const fresh = async (m = migrations, opts = {}) => { const s = new Store(new MemoryApi(), m); await s.inspect(); await s.upgrade(opts); await s.load(); return s; };
+const round = C.round2;
 const plus = (...ops) => [...migrations, { version: latest + 1, name: 'test', description: 'test', ops }];
 
 test('migration files are numbered in order and replay', () => {
@@ -109,6 +110,26 @@ test('a partner has their own sheet, and what to leave out is kept in each one',
   const person = (s) => ({ name: '', txs: s.Transactions, accounts: s.Accounts, words: C.wordsOf(s.settings.between_payees) }), month = C.addMonths(C.monthOf(C.todayIso()), -1) + '-01', g = C.together([person(mine), person(theirs)], month, 'month', 1);
   assert.equal(g.total.income, 3280 + 2360); assert.deepEqual(g.people.map((p) => p.between.length), [1, 1]);
   await mine.setSetting('between_payees', 'Alex, 555', 'not used twice'); await mine.load(); assert.equal(mine.Settings.filter((x) => x.key === 'between_payees').length, 1); assert.equal(mine.settings.between_payees, 'Alex, 555');
+});
+test('spending is compared with the usual up to the same day, and only with complete periods', () => {
+  const x = (date, amount, envelope = 'Food', type = 'expense') => ({ date, amount, envelope, type });
+  const txs = [x('2026-08-20', 999), x('2026-09-01', 100), x('2026-09-30', 50), x('2026-10-05', 200), x('2026-10-31', 40), x('2026-11-02', 60), x('2026-11-20', 500, 'Car'), x('2026-12-03', 180), x('2026-12-04', 30, '', 'transfer')];
+  const v = C.versusUsual(txs, '2026-12-01', 'month', '2026-12-10');
+  assert.deepEqual([v.days, v.elapsed, v.periods, v.now.length, v.usual.length], [31, 10, 3, 10, 31]); assert.equal(v.now.at(-1), 180); assert.equal(v.usual[9], 120); assert.equal(v.usual[30], round(950 / 3));
+  assert.deepEqual(v.changes, [{ name: 'Food', now: 180, usual: 120, diff: 60 }], 'the car payment of the 20th is not missing yet');
+  assert.deepEqual(C.versusUsual(txs, '2026-12-01', 'month', '2027-01-05').changes.map((c) => [c.name, c.diff]), [['Car', -166.67], ['Food', 30]]);
+  assert.equal(C.versusUsual(txs, '2026-10-01', 'month', '2027-01-05').periods, 1, 'August began on the 20th'); assert.equal(C.versusUsual(txs, '2027-02-01', 'month', '2027-01-05').elapsed, 0);
+  assert.equal(C.versusUsual([x('2027-01-01', 10), x('2027-01-31', 5)], '2027-02-01', 'month', '2027-03-01').usual[27], 15, 'a short month still counts the 31st'); assert.equal(C.versusUsual([], '2027-02-01', 'month', '2027-02-05').periods, 0);
+});
+test('statistics by purpose, by payee and over time', () => {
+  const x = (date, type, payee, amount, envelope = '', more = {}) => ({ date, type, payee, amount, envelope, account: 'Bank', ...more });
+  const txs = [x('2026-11-01', 'income', 'Job', 1000), x('2026-11-02', 'expense', 'IGA', 100, 'Food'), x('2026-12-01', 'income', 'Job', 1000), x('2026-12-02', 'expense', 'IGA', 300, 'Food'), x('2026-12-03', 'expense', 'iga ', 200, 'Food'), x('2026-12-04', 'refund', 'IGA', 50, 'Food'), x('2026-12-05', 'expense', 'Bistro', 80, 'Fun'), x('2026-12-06', 'transfer', 'Loan', 150, 'Debt', { to_account: 'Loan' }), x('2026-12-07', 'expense', 'Odd', 20)];
+  const hist = C.history(txs, '2026-12-01', 'month', 2), k = C.byKind(hist[1], [{ name: 'Food', kind: 'need' }, { name: 'Fun', kind: 'want' }, { name: 'Debt', kind: 'debt' }]);
+  assert.deepEqual(k.rows.map((r) => [r.kind, r.amount, r.share]), [['need', 450, 0.45], ['want', 80, 0.08], ['future', 150, 0.15], ['other', 20, 0.02], ['left', 300, 0.3]]);
+  assert.equal(C.byKind({ byEnvelope: { Food: 10 }, income: 0, spent: 10, net: -10 }, []).ofIncome, false);
+  assert.deepEqual(C.byPayee(txs, '2026-12-01', '2027-01-01'), [{ name: 'IGA', total: 450, count: 2 }, { name: 'Bistro', total: 80, count: 1 }, { name: 'Odd', total: 20, count: 1 }]);
+  assert.deepEqual(C.byPeriod(hist, '2026-12-15')[0], { name: 'Food', values: [100, 450], total: 550, average: 100 });
+  assert.deepEqual(C.worthOver([{ name: 'Bank', opening_balance: 500 }, { name: 'Loan', opening_balance: -400 }], txs, hist).map((w) => [w.have, w.owed, w.net]), [[1400, 400, 1000], [1700, 250, 1450]]);
 });
 test('dates and links', () => {
   for (const x of ['2024-02-29', '2026-12-31', '1999-01-01']) assert.equal(serialToIso(isoToSerial(x)), x);

@@ -36,6 +36,7 @@ function render() {
   const main = root.querySelector('main'); main.className = 'page p-' + name;
   main.innerHTML = h`${V.whoBar(s, name)}${V[name](s, width())}`;
   document.title = `${t(name)} · Enveloppe`;
+  for (const e of main.querySelectorAll('.scroll')) e.scrollLeft = e.scrollWidth; // the latest months first on a phone
   if (s.page !== name) { s.page = name; scrollTo(0, 0); }
 }
 const syncText = () => (s.demo ? t('demoSaved') : s.pending ? t('saving') : t('saved'));
@@ -298,7 +299,7 @@ const acts = {
   },
   shift: (d) => { if (d.u === 'env') s.month = C.addMonths(s.month, Number(d.v)); else s.anchor = C.shiftPeriod(C.periodStart(s.anchor, s.unit, s.store.settings.week_starts), s.unit, Number(d.v)); render(); },
   unit: (d) => { s.unit = d.v; render(); }, period: (d) => { s.anchor = d.v; render(); },
-  drill: (d) => { if (dlg.open) dlg.close(); s.filter = { ...noFilter(), envelope: d.id, from: d.from, until: d.until }; s.shown = 100; go('transactions'); },
+  drill: (d) => { if (dlg.open) dlg.close(); s.filter = { ...noFilter(), envelope: d.id || '', q: d.q || '', from: d.from, until: d.until }; s.shown = 100; go('transactions'); },
   todo: () => { s.filter = { ...noFilter(), envelope: s.filter.envelope === '-' ? '' : '-' }; render(); }, clear: () => { s.filter = noFilter(); render(); }, 'show-more': () => { s.shown += 200; render(); },
   strategy: (d) => save(s.store.setSetting('debt_strategy', d.v)),
   who: (d) => {

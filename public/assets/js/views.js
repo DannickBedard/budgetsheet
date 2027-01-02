@@ -1,6 +1,6 @@
 // Screens. Each function returns HTML for the current state; app.js handles what the buttons do.
-import { t, money, percent, date, monthName, longDate, has, lang } from './i18n.js';
-import { h, icon, envelopeArt, empty, select, segmented, columns, fall } from './ui.js';
+import { t, money, percent, date, monthName, longDate, has, lang, compact } from './i18n.js';
+import { h, icon, envelopeArt, empty, select, segmented, columns, fall, lines } from './ui.js';
 import * as C from './calc.js';
 
 const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
@@ -115,21 +115,69 @@ export function envelopes(s) {
 }
 
 const periodTitle = (d, u) => (u === 'week' ? t('weekOf', { d: date(d) }) : u === 'month' ? monthName(d, true) : d.slice(0, 4));
+const shortTitle = (d, u) => (u === 'year' ? d.slice(0, 4) : date(d, u === 'week' ? { day: 'numeric', month: 'numeric' } : { month: 'short' }));
 function flowCard(hist, u, start, width) {
-  const rows = hist.map((p) => ({ a: p.income, b: Math.max(0, p.spent), start: p.start, on: p.start === start, title: periodTitle(p.start, u), label: u === 'year' ? p.start.slice(0, 4) : date(p.start, u === 'week' ? { day: 'numeric', month: 'numeric' } : { month: 'short' }) }));
+  const rows = hist.map((p) => ({ a: p.income, b: Math.max(0, p.spent), start: p.start, on: p.start === start, title: periodTitle(p.start, u), label: shortTitle(p.start, u) }));
   return h`<section class="card"><div class="card-h"><h2>${t('inOut')}</h2><span class="legend"><i class="k1"></i>${t('income')}<i class="k2"></i>${t('spent')}</span></div>${columns(rows, width)}
   <details><summary>${t('table')}</summary><table><thead><tr><th>${t('period')}</th><th>${t('income')}</th><th>${t('spent')}</th><th>${t('leftover')}</th></tr></thead><tbody>${[...hist].reverse().map((p) => h`<tr><td>${periodTitle(p.start, u)}</td><td>${money(p.income)}</td><td>${money(p.spent)}</td><td>${money(p.net)}</td></tr>`)}</tbody></table></details></section>`;
 }
 const unitPicker = (u) => segmented(t('period'), [['week', t('week')], ['month', t('month')], ['year', t('year')]], u, 'unit');
 const periods = (u) => (u === 'year' ? 5 : u === 'week' ? 8 : 12);
+const whole = (n) => (n > 0 && n < 0.005 ? `< ${percent(0.01)}` : percent(Math.round(n * 100) / 100));
+const change = (d, more, less, vars = {}) => h`<b class="${d > 0 ? 'bad' : 'good'}">${d > 0 ? '▲' : '▼'} ${t(d > 0 ? more : less, { a: money(Math.abs(d), false), ...vars })}</b>`;
+const usualNote = (v, u) => (v.periods === 1 ? t('usualOne') : t('usual_' + u, { n: v.periods }));
+/** Is this period going better or worse than usual, day by day? */
+function paceCard(v, start, u, width) {
+  if (!v.elapsed || (!v.periods && v.now.at(-1) < 0.005)) return '';
+  const day = (i) => C.addDays(start, i), diff = v.periods ? C.round2(v.now.at(-1) - v.usual[v.elapsed - 1]) : 0, done = v.elapsed === v.days, narrow = width < 560;
+  const all = Array.from({ length: v.days }, (_, i) => i), at = all.filter((i) => (u === 'week' ? true : u === 'month' ? i % 7 === 0 : day(i).endsWith('-01') && (!narrow || Number(day(i).slice(5, 7)) % 3 === 1)));
+  const series = [...(v.periods ? [{ name: t('usual'), cls: 'l0', values: v.usual }] : []), { name: t('spent'), cls: 'l2', values: v.now }];
+  const rows = [...new Set([...(u === 'week' ? all : all.filter((i) => (u === 'month' ? (i + 1) % 7 === 0 : day(i + 1).endsWith('-01')))), v.days - 1])];
+  return h`<section class="card"><div class="card-h"><h2>${t('pace')}</h2><span class="legend"><i class="k2"></i>${t('spent')}${v.periods ? h`<i class="k0"></i>${t('usual')}` : ''}</span></div>
+  <p class="say">${!v.periods ? t('usualNone') : Math.abs(diff) < 1 ? h`<b>${t('paceSame')}</b>` : change(diff, done ? 'paceMoreDone' : 'paceMore', done ? 'paceLessDone' : 'paceLess')}${v.periods ? h` <span class="mute">${usualNote(v, u)}</span>` : ''}</p>
+  ${lines(series, { title: t('pace'), width, label: (i) => date(day(i)), marks: at.map((i) => [i, date(day(i), u === 'week' ? { weekday: 'short' } : u === 'month' ? { day: 'numeric' } : { month: 'short' })]) })}
+  <details><summary>${t('table')}</summary><table><thead><tr><th>${t('upTo')}</th><th>${t('spent')}</th>${v.periods ? h`<th>${t('usual')}</th>` : ''}</tr></thead><tbody>${rows.map((i) => h`<tr><td>${date(day(i))}</td><td>${i < v.elapsed ? money(v.now[i]) : '–'}</td>${v.periods ? h`<td>${money(v.usual[i])}</td>` : ''}</tr>`)}</tbody></table></details></section>`;
+}
+/** The common 50/30/20 guide: needs, wants, then savings and debt. */
+const GUIDE = { need: 0.5, want: 0.3, future: 0.2 };
+function kindCard(k) {
+  if (!(k.base > 0)) return '';
+  const rows = k.rows.filter((r) => r.kind in GUIDE || Math.abs(r.amount) > 0.004), top = Math.max(1, ...rows.map((r) => r.share));
+  return h`<section class="card"><h2>${t(k.ofIncome ? 'kindsIncome' : 'kindsSpent')}</h2><ul class="kinds">${rows.map((r) => h`<li><span>${t(r.kind === 'left' && r.amount < 0 ? 'kind_minus' : 'kind_' + r.kind)}${k.ofIncome && GUIDE[r.kind] ? h`<small>${t('guide', { a: whole(GUIDE[r.kind]) })}</small>` : ''}</span><b>${whole(Math.abs(r.share))}<small>${money(Math.abs(r.amount), false)}</small></b><span class="meter"><i class="${r.kind === 'left' && r.amount < 0 ? 'is-minus' : ''}" style="width:${(Math.min(1, Math.abs(r.share) / top) * 100).toFixed(1)}%"></i>${k.ofIncome && GUIDE[r.kind] ? h`<u style="left:${(GUIDE[r.kind] / top * 100).toFixed(1)}%"></u>` : ''}</span></li>`)}</ul>${k.ofIncome ? h`<p class="mute small-print">${t('guideHelp')}</p>` : ''}</section>`;
+}
+/** What moved most against the usual, on both sides of a middle line. */
+function changeCard(v, u, cur) {
+  const list = v.changes.slice(0, 7), top = Math.max(1, ...list.map((c) => Math.abs(c.diff)));
+  return h`<section class="card"><h2>${t('changed')}</h2>${!v.periods ? empty(t('usualNone')) : !list.length ? empty(t('changedNone')) : h`<p class="mute">${v.elapsed < v.days ? t('changedSoFar') : ''} ${usualNote(v, u)}</p><ul class="moves">${list.map((c) => h`<li><button data-act="drill" data-id="${c.name || '-'}" data-from="${cur.start}" data-until="${cur.end}"><span>${c.name || t('noEnvelope')}<small>${t('changedFrom', { a: money(c.now, false), b: money(c.usual, false) })}</small></span><b>${c.diff > 0 ? '+' : '−'}${money(Math.abs(c.diff), false)}</b><span class="move ${c.diff > 0 ? 'is-up' : ''}"><i style="width:${(Math.abs(c.diff) / top * 50).toFixed(1)}%"></i></span></button></li>`)}</ul>`}</section>`;
+}
+function payeeCard(list, cur) {
+  const top = list.slice(0, 8), rest = list.slice(8), many = (n) => (n === 1 ? t('once') : t('times', { n }));
+  return h`<section class="card"><h2>${t('payees')}</h2>${top.length ? h`<ul class="bars">${top.map((p) => h`<li><button data-act="drill" data-q="${p.name}" data-from="${cur.start}" data-until="${cur.end}"><span>${p.name}<small>${many(p.count)}${p.count > 1 ? h` · ${t('eachTime', { a: money(p.total / p.count, false) })}` : ''}</small></span><b>${money(p.total)}</b><i style="width:${(p.total / top[0].total * 100).toFixed(1)}%"></i></button></li>`)}</ul>${rest.length ? h`<p class="mute small-print">${t(rest.length === 1 ? 'payeeRestOne' : 'payeeRest', { n: rest.length, a: money(sum(rest, (p) => p.total)) })}</p>` : ''}` : empty(t('nothingSpent'))}</section>`;
+}
+/** Envelopes against time. Color compares a cell with its own envelope's average, so rent that never changes stays pale and a sudden rise stands out. */
+function gridCard(hist, u, start) {
+  const rows = C.byPeriod(hist); if (hist.length < 2 || !rows.length) return '';
+  return h`<section class="card"><h2>${t('overTime')}</h2><p class="mute">${t('overTimeHelp')}</p><div class="scroll" tabindex="0" role="region" aria-label="${t('overTime')}"><table class="heat"><thead><tr><th>${t('envelope')}</th>${hist.map((p) => h`<th class="${p.start === start ? 'is-on' : ''}">${shortTitle(p.start, u)}</th>`)}<th>${t('average')}</th></tr></thead><tbody>${rows.map((e) => { const mean = e.total / e.values.length, shade = (v) => Math.max(0, Math.min(1, v / mean - 0.5)) * 50; return h`<tr><th scope="row">${e.name || t('noEnvelope')}</th>${e.values.map((v, i) => h`<td>${Math.abs(v) < 0.005 ? h`<span class="mute">–</span>` : h`<button tabindex="-1" data-act="drill" data-id="${e.name || '-'}" data-from="${hist[i].start}" data-until="${hist[i].end}" data-tip="${e.name || t('noEnvelope')}|${periodTitle(hist[i].start, u)}|${money(v)}" style="--p:${shade(v).toFixed(0)}%">${compact(v)}</button>`}</td>`)}<td>${e.average === null ? '–' : compact(e.average)}</td></tr>`; })}</tbody></table></div></section>`;
+}
+function worthCard(s, hist, u, width) {
+  const w = hist.length < 2 ? [] : C.worthOver(s.store.Accounts, s.store.Transactions, hist); if (!w.length || !s.store.Accounts.length) return '';
+  const d = C.round2(w.at(-1).net - w[0].net), skip = Math.ceil(w.length * 52 / (width - 48));
+  return h`<section class="card"><div class="card-h"><h2>${t('worthTime')}</h2><span class="legend"><i class="k1"></i>${t('have')}<i class="k2"></i>${t('owedT')}</span></div>
+  <p class="say"><b>${t('netNow', { a: money(w.at(-1).net, false) })}</b> ${Math.abs(d) < 1 ? '' : h`<span class="${d > 0 ? 'good' : 'bad'}">${d > 0 ? '▲' : '▼'} ${t('netSince', { a: money(Math.abs(d), false), d: date(C.addDays(hist[0].end, -1), { day: 'numeric', month: 'long', year: 'numeric' }) })}</span>`}</p>
+  ${lines([{ name: t('have'), cls: 'l1', values: w.map((x) => x.have) }, { name: t('owedT'), cls: 'l2', values: w.map((x) => x.owed) }], { title: t('worthTime'), width, label: (i) => periodTitle(w[i].start, u), marks: w.map((x, i) => [i, shortTitle(x.start, u)]).filter(([i]) => (w.length - 1 - i) % skip === 0) })}
+  <details><summary>${t('table')}</summary><table><thead><tr><th>${t('endOf')}</th><th>${t('have')}</th><th>${t('owedT')}</th><th>${t('net')}</th></tr></thead><tbody>${[...w].reverse().map((x) => h`<tr><td>${periodTitle(x.start, u)}</td><td>${money(x.have)}</td><td>${money(x.owed)}</td><td>${money(x.net)}</td></tr>`)}</tbody></table></details></section>`;
+}
 export function stats(s, width) {
   const u = s.unit, st = s.store.settings.week_starts, tx = s.store.Transactions, start = C.periodStart(s.anchor, u, st), hist = C.history(tx, start, u, periods(u)), cur = hist.at(-1), prev = hist.at(-2);
   const delta = (k, upGood) => { const d = C.round2(cur[k] - prev[k]); return Math.abs(d) < 1 ? h`<small>${t('samePrev')}</small>` : h`<small class="${(d > 0) === upGood ? 'good' : 'bad'}">${d > 0 ? '▲' : '▼'} ${t('vsPrev', { a: money(Math.abs(d), false) })}</small>`; };
-  const parts = Object.entries(cur.byEnvelope).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]), top = parts[0]?.[1] || 1;
+  const parts = Object.entries(cur.byEnvelope).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]), top = parts[0]?.[1] || 1, all = sum(parts, ([, v]) => v);
+  const v = C.versusUsual(tx, start, u), first = C.firstDay(tx), known = hist.filter((p) => first && p.end > first);
   return h`${head(t('stats'), unitPicker(u))}${pager(periodTitle(start, u), 'stats')}
   <dl class="tiles four"><div><dt>${t('income')}</dt><dd>${money(cur.income, false)}</dd>${delta('income', true)}</div><div><dt>${t('spent')}</dt><dd>${money(cur.spent, false)}</dd>${delta('spent', false)}</div><div><dt>${t('leftover')}</dt><dd>${money(cur.net, false)}</dd>${delta('net', true)}</div><div><dt>${t('interest')}</dt><dd>${money(cur.interest, false)}</dd>${delta('interest', false)}</div></dl>
-  ${flowCard(hist, u, start, width)}
-  <section class="card"><h2>${t('whereWent')}</h2>${parts.length ? h`<ul class="bars">${parts.map(([n, v]) => h`<li><button data-act="drill" data-id="${n || '-'}" data-from="${cur.start}" data-until="${cur.end}"><span>${n || t('noEnvelope')}</span><b>${money(v)}</b><i style="width:${(v / top * 100).toFixed(1)}%"></i></button></li>`)}</ul>` : empty(t('nothingSpent'))}</section>`;
+  ${paceCard(v, start, u, width)}<div class="grid2 gap-s"><div class="stack">
+  <section class="card"><h2>${t('whereWent')}</h2>${parts.length ? h`<ul class="bars">${parts.map(([n, v]) => h`<li><button data-act="drill" data-id="${n || '-'}" data-from="${cur.start}" data-until="${cur.end}"><span>${n || t('noEnvelope')} <small class="share">${whole(v / all)}</small></span><b>${money(v)}</b><i style="width:${(v / top * 100).toFixed(1)}%"></i></button></li>`)}</ul>` : empty(t('nothingSpent'))}</section>${payeeCard(C.byPayee(tx, cur.start, cur.end), cur)}</div>
+  <div class="stack">${kindCard(C.byKind(cur, s.store.Envelopes))}${changeCard(v, u, cur)}</div></div>
+  ${flowCard(hist, u, start, width)}${gridCard(known, u, start)}${worthCard(s, known, u, width)}`;
 }
 
 /** Me, my partner, or both. Only there once a partner's budget was added. */

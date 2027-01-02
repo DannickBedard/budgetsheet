@@ -44,5 +44,14 @@ export function fall(series, label, width) {
   ${marks.map((i) => h`<text x="${x(i)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === n ? 'end' : 'middle'}">${label(i)}</text>`)}
   ${series.map((v, i) => h`<rect class="hit" x="${x(i) - (W - L) / n / 2}" y="${top}" width="${(W - L) / n}" height="${H - top - B}" data-tip="${label(i)}|${t('debtLeft')}|${money(v)}"/>`)}</svg>`;
 }
+/** Lines on one scale. `series` is [{ name, cls, values }]; a shorter list of values ends early, such as spending up to today. */
+export function lines(series, { title, label, marks, width }) {
+  const n = Math.max(...series.map((s) => s.values.length)), W = Math.max(300, width), H = 220, L = 48, B = 26, top = 12, ys = ticks(Math.max(0, ...series.flatMap((s) => s.values))), max = ys.at(-1), gap = (W - L - 8) / Math.max(1, n - 1);
+  const x = (i) => L + gap * i, y = (v) => top + (H - top - B) * (1 - Math.max(0, v) / max), step = Math.ceil(n / 60);
+  return h`<svg class="chart" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${title}">${ys.map((v) => h`<line class="grid" x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${compact(v)}</text>`)}
+  ${marks.map(([i, text]) => h`<text x="${x(i)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${text}</text>`)}
+  ${series.map((s) => h`<path class="line ${s.cls}" d="${s.values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('')}"/>${s.values.length ? h`<circle class="dot ${s.cls}" cx="${x(s.values.length - 1)}" cy="${y(s.values.at(-1))}" r="5"/>` : ''}`)}
+  ${Array.from({ length: Math.ceil(n / step) }, (_, k) => k * step).map((i) => h`<g class="point"><rect class="hit" x="${x(i) - gap * step / 2}" y="${top}" width="${gap * step}" height="${H - top - B}" data-tip="${[label(i), ...series.flatMap((s) => (i < s.values.length ? [s.name, money(s.values[i])] : []))].join('|')}"/><line class="cross" x1="${x(i)}" x2="${x(i)}" y1="${top}" y2="${H - B}"/></g>`)}</svg>`;
+}
 export const parseAmount = (s) => { const n = Number(String(s).replace(/[\s\u00a0$]/g, '').replace(/,(\d{1,2})$/, '.$1').replace(/,/g, '')); return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN; };
 export const amountText = (n) => (n || n === 0 ? n.toFixed(2).replace('.', lang === 'fr' ? ',' : '.') : '');

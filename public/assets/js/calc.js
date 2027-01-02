@@ -88,6 +88,60 @@ export function periodStats(txs, start, unit) {
 }
 export const history = (txs, start, unit, n) => Array.from({ length: n }, (_, i) => periodStats(txs, shiftPeriod(start, unit, i - n + 1), unit));
 
+/** The first day with a transaction, or '' for an empty budget. */
+export const firstDay = (txs) => txs.reduce((m, x) => (!m || x.date < m ? x.date : m), '');
+const USUAL = { week: 4, month: 3, year: 1 };
+/**
+ * Spending of a period beside the usual, which is the average of the few periods before it.
+ * While a period runs, both sides stop at the same day, so half a month is never compared with a whole one.
+ * Periods from before the records began are left out: they would make the usual look too low.
+ */
+export function versusUsual(txs, start, unit, today = todayIso()) {
+  const length = (p) => daysBetween(p, shiftPeriod(p, unit, 1)), days = length(start), elapsed = Math.max(0, Math.min(days, daysBetween(start, today) + 1)), first = firstDay(txs);
+  const before = Array.from({ length: USUAL[unit] }, (_, i) => shiftPeriod(start, unit, -i - 1)).filter((p) => first && daysBetween(p, first) <= 3);
+  const read = (p) => {
+    const n = length(p), until = addDays(p, elapsed === days ? n : Math.min(elapsed, n)), end = addDays(p, n), daily = Array(n).fill(0), byEnvelope = {};
+    for (const x of txs) {
+      if (x.date < p || x.date >= end) continue;
+      const out = envelopeSpent(x); daily[daysBetween(p, x.date)] += out;
+      if (out && x.date < until) byEnvelope[x.envelope || ''] = (byEnvelope[x.envelope || ''] || 0) + out;
+    }
+    let total = 0; const sums = daily.map((v) => (total += v));
+    return { byEnvelope, at: (i) => sums[i === days - 1 ? n - 1 : Math.min(i, n - 1)] }; // the last day of a short month includes the 29th to 31st of a longer one
+  };
+  const cur = read(start), past = before.map(read), mean = (f) => (past.length ? round2(past.reduce((s, p) => s + f(p), 0) / past.length) : 0), idx = Array.from({ length: days }, (_, i) => i);
+  const names = new Set([cur, ...past].flatMap((p) => Object.keys(p.byEnvelope)));
+  const changes = !past.length || !elapsed ? [] : [...names].map((name) => { const now = round2(cur.byEnvelope[name] || 0), usual = mean((p) => p.byEnvelope[name] || 0); return { name, now, usual, diff: round2(now - usual) }; }).filter((c) => Math.abs(c.diff) >= 5).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+  return { days, elapsed, periods: past.length, now: idx.slice(0, elapsed).map((i) => round2(cur.at(i))), usual: past.length ? idx.map((i) => mean((p) => p.at(i))) : [], changes };
+}
+/** One period's money by the kind of its envelope. Shares are of the income, or of the spending when no income came in. */
+export function byKind(period, envelopes) {
+  const kinds = new Map(envelopes.map((e) => [e.name, e.kind])), r = { need: 0, want: 0, future: 0, other: 0 };
+  for (const [name, v] of Object.entries(period.byEnvelope)) { const k = kinds.get(name); r[k === 'saving' || k === 'debt' ? 'future' : k === 'need' || k === 'want' ? k : 'other'] += v; }
+  const ofIncome = period.income > 0, base = ofIncome ? period.income : period.spent;
+  return { ofIncome, base, rows: Object.entries({ ...r, ...(ofIncome && { left: period.net }) }).map(([kind, v]) => ({ kind, amount: round2(v), share: base > 0 ? v / base : 0 })) };
+}
+/** Who was paid, most first. Transfers are left out: they pay a card or a loan, not a shop. */
+export function byPayee(txs, start, end) {
+  const r = new Map();
+  for (const x of txs) {
+    if (x.date < start || x.date >= end || (x.type !== 'expense' && x.type !== 'refund') || !x.payee) continue;
+    const k = x.payee.trim().toLowerCase(), p = r.get(k) || { name: x.payee.trim(), total: 0, count: 0 };
+    p.total = round2(p.total + envelopeSpent(x)); if (x.type === 'expense') p.count++; r.set(k, p);
+  }
+  return [...r.values()].filter((p) => p.total > 0).sort((a, b) => b.total - a.total);
+}
+/** Every envelope over several periods. The average counts only periods that are over. */
+export function byPeriod(hist, today = todayIso()) {
+  const names = new Set(hist.flatMap((p) => Object.keys(p.byEnvelope))), over = hist.map((p) => p.end <= today), n = over.filter(Boolean).length;
+  return [...names].map((name) => { const values = hist.map((p) => round2(p.byEnvelope[name] || 0)); return { name, values, total: round2(values.reduce((a, b) => a + b, 0)), average: n ? round2(values.reduce((a, v, i) => a + (over[i] ? v : 0), 0) / n) : null }; }).filter((e) => e.total > 0).sort((a, b) => b.total - a.total);
+}
+/** What you have and owe at the end of each period. Closed accounts count too, so a paid-off loan stays in the past. */
+export const worthOver = (accounts, txs, hist) => hist.map((p) => {
+  const b = Object.values(balances(accounts, txs.filter((x) => x.date < p.end))), sum = (f) => round2(b.reduce((s, v) => s + f(v), 0)), have = sum((v) => Math.max(0, v)), owed = sum((v) => Math.max(0, -v));
+  return { start: p.start, have, owed, net: round2(have - owed) };
+});
+
 // ---- Two budgets seen as one
 /** Text typed in Settings, "Account 123, Alex", as a list to look for. */
 export const wordsOf = (text) => String(text ?? '').toLowerCase().split(',').map((w) => w.trim()).filter(Boolean);
