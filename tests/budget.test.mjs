@@ -163,11 +163,53 @@ test('a pay is split between accounts, and yearly payments are checked against t
   assert.equal(C.payPlan({ ...base, today: '2027-01-30' }).later[0].saved, 180);
   assert.equal(C.payPlan({ ...base, today: '2027-02-10', rows: base.rows.map((e) => ({ ...e, carried: e.name === 'Taxes' ? 130 : 0 })), bills: [] }).later.length, 0);
 });
+test('a pay covers the days up to the next one', () => {
+  const pay = { date: '2026-12-31', frequency: 'every 2 weeks' };
+  for (const [day, start, end] of [['2026-12-31', '2026-12-31', '2027-01-14'], ['2027-01-13', '2026-12-31', '2027-01-14'], ['2027-01-14', '2027-01-14', '2027-01-28'], ['2026-12-30', '2026-12-17', '2026-12-31']]) assert.deepEqual(C.payPeriod(pay, day), { start, end });
+  assert.deepEqual(C.payPeriod({ date: '2026-01-31', frequency: 'monthly' }, '2027-03-05'), { start: '2027-02-28', end: '2027-03-31' });
+  assert.deepEqual(C.payPeriod({ date: '2026-01-15', frequency: 'twice a month' }, '2027-02-20'), { start: '2027-02-15', end: '2027-02-28' });
+  assert.equal(C.perPay(850, 'every 2 weeks'), 392.31); assert.equal(C.perPay(undefined, 'weekly'), 0);
+});
+test('envelopes by pay: only this pay counts, and what is left moves on when asked', () => {
+  const env = [{ name: 'Bills', carry: 'yes' }, { name: 'Food', carry: 'no' }], x = (date, envelope, amount) => ({ date, type: 'expense', envelope, amount });
+  const put = ['2026-12-17', '2026-12-31', '2027-01-14'].flatMap((date) => env.map((e) => ({ date, envelope: e.name, assigned: 100 })));
+  const tx = [x('2026-12-20', 'Bills', 70), x('2026-12-31', 'Bills', 30), x('2027-01-13', 'Food', 40), x('2027-01-14', 'Food', 15)], at = (start, end) => C.envelopePeriod(env, put, tx, { start, end, from: '2026-12-31' }).map((e) => [e.carried, e.assigned, e.spent, e.available]);
+  assert.deepEqual(at('2026-12-31', '2027-01-14'), [[0, 100, 30, 70], [0, 100, 40, 60]], 'nothing from before the first pay of the budget');
+  assert.deepEqual(at('2027-01-14', '2027-01-28'), [[70, 100, 0, 170], [0, 100, 15, 85]]);
+});
+test('payments due in a pay are listed until they are paid, with or without the Paid button', () => {
+  const bill = (name, amount, frequency, next_due, more = {}) => ({ name, amount, frequency, next_due, envelope: 'E', active: 'yes', ...more }), p = { start: '2026-12-31', end: '2027-01-14' }, x = (date, amount, more = {}) => ({ date, type: 'expense', envelope: 'E', amount, ...more });
+  const due = (bills, txs) => C.dueIn('E', bills, p, txs).map((d) => [d.bill.name, d.due]), weekly = bill('Car', 125.48, 'weekly', '2027-01-01');
+  assert.deepEqual(due([weekly, bill('Late', 5, 'monthly', '2026-12-30'), bill('Next', 5, 'monthly', '2027-01-14'), bill('Off', 5, 'monthly', '2027-01-02', { active: 'no' }), bill('Else', 5, 'monthly', '2027-01-02', { envelope: 'F' })]), [['Car', '2027-01-01'], ['Car', '2027-01-08']]);
+  assert.deepEqual(due([weekly], [x('2026-12-26', 125.48)]).length, 2, 'last week\'s payment is not this week\'s'); assert.deepEqual(due([weekly], [x('2027-01-03', 125.48)]), [['Car', '2027-01-08']]);
+  assert.equal(due([weekly], [x('2027-01-01', 125.48, { type: 'refund' }), x('2027-01-01', 99), x('2027-01-01', 125.48, { envelope: 'F' })]).length, 2);
+  assert.equal(due([weekly], [x('2027-01-01', 125.48, { type: 'transfer' }), x('2027-01-08', 125.48)]).length, 0);
+});
+test('payday with envelopes by pay: a pay is counted once, before and after it is in the envelopes', () => {
+  const pay = { amount: 1200, frequency: 'every 2 weeks', date: '2026-12-31', account: 'Bank' }, accounts = [{ name: 'Bank' }, { name: 'Savings' }];
+  const row = (more = {}) => [{ name: 'Taxes', target: 130, kept_in: 'Savings', carried: 0, spent: 0, assigned: 0, funded: false, ...more }], bills = [{ name: 'Tax', amount: 200, frequency: 'yearly', next_due: '2027-02-01', envelope: 'Taxes', account: 'Bank', active: 'yes' }];
+  const plan = (today, rows, from = '2026-12-31') => { const p = C.payPlan({ pay, accounts, bills, txs: [], startMonth: '2027-01', from, today, rows }), g = p.later[0]; return [p.sends[0].amount, g.saved, g.items[0].pays, g.items[0].missing]; };
+  assert.deepEqual(plan('2026-12-31', row()), [60, 0, 3, 20]); assert.deepEqual(plan('2026-12-31', row({ funded: true, assigned: 60 })), [60, 60, 2, 20]);
+  assert.deepEqual(plan('2027-01-05', row()), [60, 60, 2, 20]); assert.deepEqual(plan('2027-01-05', row({ funded: true, assigned: 80 })), [80, 80, 2, 0], 'more put in means more to send');
+  assert.deepEqual(plan('2027-01-14', row({ carried: 60, funded: true, assigned: 60 })), [60, 120, 1, 20]); assert.deepEqual(plan('2027-01-05', row({ spent: 500 }), '2027-01-14'), [60, 0, 2, 80], 'the budget has not started');
+});
+test('a sheet filled by month keeps every row when envelopes follow the pay', async () => {
+  const s = await fresh(migrations.slice(0, 2)); await fillDemo(s); await s.setSetting('between_payees', 'Alex', ''); await s.load(); const kept = JSON.stringify([s.Budget, s.Transactions.map((t) => t.id), s.Bills]);
+  const up = new Store(s.api, migrations); assert.equal(await up.inspect(), 'outdated'); assert.equal(await up.upgrade(), 'ok'); await up.load();
+  assert.equal(JSON.stringify([up.Budget, up.Transactions.map((t) => t.id), up.Bills]), kept); assert.equal(up.settings.between_payees, 'Alex'); assert.equal(up.settings.envelope_period, 'month'); assert.deepEqual(up.Pays, []);
+  await up.setSetting('envelope_period', 'pay'); await up.setSetting('start_pay', isoToSerial('2026-12-31')); await up.add('Pays', [{ payday: '2026-12-31', envelope: 'Groceries', assigned: 392.31, note: '' }, { payday: '2026-12-31', envelope: 'Fuel', assigned: 76.15, note: '' }]);
+  await up.update('Pays', up.Pays[1], { assigned: 80 }); await up.rename('Envelopes', up.Envelopes.find((e) => e.name === 'Groceries' && e.target), 'Food'); await up.setSetting('new_one', 1); await up.load();
+  assert.deepEqual(up.Pays.map((x) => [x.payday, x.envelope, x.assigned]), [['2026-12-31', 'Food', 392.31], ['2026-12-31', 'Fuel', 80]]); assert.equal(up.settings.envelope_period, 'pay'); assert.equal(new Set(up.Settings.map((x) => x.key)).size, up.Settings.length); assert.equal(up.Budget.length, s.Budget.length);
+});
+test('formulas are complete: brackets and quotes close', () => {
+  const all = migrations.flatMap((m) => m.ops.flatMap((o) => [o.formula, o.column?.formula, ...(o.columns || []).map((c) => c.formula), ...(o.rows || []).flat?.() || []])).flatMap((v) => (v && typeof v === 'object' ? Object.values(v) : [v])).filter((v) => typeof v === 'string' && /[({]/.test(v) && /^=|\{/.test(v));
+  assert.ok(all.length > 60); for (const f of all) { const bare = f.replace(/"[^"]*"/g, ''); assert.ok(!bare.includes('"'), f); for (const [a, b] of ['()', '{}']) assert.equal(bare.split(a).length, bare.split(b).length, f); }
+});
 test('upgrading a version 1 budget adds the pay plan and keeps everything', async () => {
   const s = await fresh(migrations.slice(0, 1)); const names = s.Envelopes.map((e) => e.name); await s.setSetting('monthly_income', 3210);
   const up = new Store(s.api, migrations); assert.equal(await up.inspect(), 'outdated'); assert.equal(await up.upgrade(), 'ok'); await up.load();
   assert.deepEqual(up.Envelopes.map((e) => e.name), names); assert.equal(up.settings.monthly_income, 3210); assert.equal(up.settings.pay_frequency, 'every 2 weeks'); assert.ok(up.state.tabs['Pay plan']);
-  assert.equal(new Set(up.Settings.map((x) => x.key)).size, up.Settings.length); assert.equal(up.Settings.length, 13);
+  assert.equal(new Set(up.Settings.map((x) => x.key)).size, up.Settings.length); assert.equal(up.Settings.length, 15); assert.equal(up.settings.envelope_period, 'month');
   await up.add('Accounts', { name: 'Pot', type: 'savings' }); await up.update('Envelopes', up.Envelopes[0], { kept_in: 'Pot' }); await up.rename('Accounts', up.Accounts[0], 'Jar'); await up.load(); assert.equal(up.Envelopes[0].kept_in, 'Jar');
 });
 test('every calculated column resolves to real columns', async () => {

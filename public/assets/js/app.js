@@ -1,4 +1,4 @@
-import { t, setLang, setCurrency, lang, money, monthName, date, has } from './i18n.js';
+import { t, setLang, setCurrency, lang, money, date, has } from './i18n.js';
 import { h, icon, field, select, segmented, parseAmount, amountText } from './ui.js';
 import * as V from './views.js';
 import * as C from './calc.js';
@@ -13,7 +13,7 @@ const saved = { get: (k) => { try { return localStorage.getItem(k) || ''; } catc
 setLang(saved.get('lang') || document.documentElement.lang);
 const noFilter = () => ({ q: '', account: '', envelope: '', month: '', from: '', until: '' });
 const tab = { get: () => { try { return JSON.parse(sessionStorage.getItem('wizard')); } catch { return null; } }, set: (v) => { try { v ? sessionStorage.setItem('wizard', JSON.stringify(v)) : sessionStorage.removeItem('wizard'); } catch { /* private mode */ } } };
-const s = { sheet: saved.get('sheet'), canSignIn: !!(boot.google.clientId && boot.google.apiKey), sheetTitle: saved.get('sheetTitle'), view: 'welcome', filter: noFilter(), shown: 100, month: C.monthOf(C.todayIso()), unit: 'month', anchor: C.todayIso(), pending: 0, error: '' };
+const s = { sheet: saved.get('sheet'), canSignIn: !!(boot.google.clientId && boot.google.apiKey), sheetTitle: saved.get('sheetTitle'), view: 'welcome', filter: noFilter(), shown: 100, day: C.todayIso(), unit: 'month', anchor: C.todayIso(), pending: 0, error: '' };
 const auth = new GoogleAuth(boot.google);
 const savedPartner = () => { try { const { id, name } = JSON.parse(saved.get('partner')); return id ? { id, name } : null; } catch { return null; } };
 Object.assign(s, { who: 'me', mine: null, partner: savedPartner() }); // s.store is the budget on screen: s.mine, or s.partner.store
@@ -62,7 +62,7 @@ async function loadRows(st) {
   await st.load(); st.readAt = Date.now();
   const v = st.settings;
   v.start_month_iso = typeof v.start_month === 'number' ? new Date(Math.round((v.start_month - 25569) * 864e5)).toISOString().slice(0, 10) : /^\d{4}-\d\d/.test(v.start_month) ? v.start_month.slice(0, 7) + '-01' : C.todayIso().slice(0, 7) + '-01';
-  v.pay_date_iso = typeof v.pay_date === 'number' ? serialToIso(v.pay_date) : /^\d{4}-\d\d-\d\d$/.test(v.pay_date) ? v.pay_date : '';
+  for (const k of ['pay_date', 'start_pay']) v[k + '_iso'] = typeof v[k] === 'number' ? serialToIso(v[k]) : /^\d{4}-\d\d-\d\d$/.test(v[k]) ? v[k] : '';
 }
 async function busy(text, job, back) {
   s.view = 'busy'; s.busy = text; s.error = ''; render();
@@ -197,7 +197,7 @@ function txForm(x, keep = {}) {
     if (x) { save(s.store.update('Transactions', x, row)); return; }
     save(s.store.add('Transactions', { id: newId(), import_ref: '', ...row }));
     if (how === 'more') { txForm(null, { date: f.date, account: f.account, type: f.type }); toast(t('added', { a: money(amount) })); return false; }
-    const e = row.envelope && V.monthData(s, C.monthOf(row.date)).find((y) => y.name === row.envelope);
+    const e = row.envelope && V.envelopeRows(s, V.periodAt(s, row.date)).find((y) => y.name === row.envelope);
     toast(e ? `${e.name}: ${money(Math.abs(e.available))} ${t(e.available < 0 ? 'over' : 'available')}` : t('added', { a: money(amount) }));
   }, { more: isNew, onDelete: x && (() => { const copy = { ...x }; delete copy._row; dlg.close(); save(s.store.remove('Transactions', x)); toast(t('deleted'), t('undo'), () => save(s.store.add('Transactions', copy))); }) });
   showType(type);
@@ -212,19 +212,24 @@ function showType(type) {
 const removable = (tab, row) => ({ onDelete: row && (() => { if (confirm(t('confirmDelete', { n: row.name || row.account || row.contains }))) { dlg.close(); save(s.store.remove(tab, row)); } }) });
 const nameTaken = (tab, name, row) => s.store[tab].some((x) => x !== row && x.name === name);
 
-function envForm(e, month = s.month) {
-  const isNew = !e, d = e || { kind: 'need', carry: 'no', active: 'yes', target: 0, group: '' }, b = !isNew && s.store.Budget.find((y) => y.envelope === e.name && C.monthOf(y.month) === month);
-  form(isNew ? t('addEnvelope') : e.name, h`${isNew ? '' : field(t('assignedIn', { m: monthName(month, true) }), amountInput('assigned', b ? b.assigned : 0))}${field(t('target'), amountInput('target', d.target))}${field(t('name'), text('name', d.name, isNew ? { autofocus: '' } : {}))}<div class="two">${field(t('group'), h`${text('group', d.group, { list: 'groups' })}<datalist id="groups">${[...new Set(s.store.Envelopes.map((y) => y.group))].filter(Boolean).map((g) => h`<option value="${g}">`)}</datalist>`)}${field(t('kind'), select('kind', [['need', t('need')], ['want', t('want')], ['saving', t('savingK')], ['debt', t('debtK')]], d.kind))}</div>${field(t('keptIn'), select('kept_in', [['', t('keptPay')], ...ownAccounts(d.kept_in)], d.kept_in || ''), t('keptInHelp'))}${checkbox('carry', d.carry === 'yes', t('carry'))}${isNew ? '' : h`${checkbox('active', d.active !== 'no', t('active'))}<button type="button" class="link" data-act="drill" data-id="${e.name}" data-from="${month}-01" data-until="${C.addMonths(month, 1)}-01">${t('seeTx')}</button>`}`,
+function envForm(e, day = s.day) {
+  const isNew = !e, d = e || { kind: 'need', carry: 'no', active: 'yes', target: 0, group: '' }, p = V.periodAt(s, day), b = !isNew && V.putIn(s, p, e.name), locked = !!p.pay && !isNew && V.hasBills(s, e.name);
+  form(isNew ? t('addEnvelope') : e.name, h`${isNew ? '' : field(t(p.pay ? 'assignedPay' : 'assignedIn', { m: p.title }), amountInput('assigned', b ? b.assigned : 0))}${field(t('target'), amountInput('target', d.target), p.pay && d.target ? t('targetPay', { a: money(C.perPay(d.target, p.pay.frequency)) }) : '')}${field(t('name'), text('name', d.name, isNew ? { autofocus: '' } : {}))}<div class="two">${field(t('group'), h`${text('group', d.group, { list: 'groups' })}<datalist id="groups">${[...new Set(s.store.Envelopes.map((y) => y.group))].filter(Boolean).map((g) => h`<option value="${g}">`)}</datalist>`)}${field(t('kind'), select('kind', [['need', t('need')], ['want', t('want')], ['saving', t('savingK')], ['debt', t('debtK')]], d.kind))}</div>${field(t('keptIn'), select('kept_in', [['', t('keptPay')], ...ownAccounts(d.kept_in)], d.kept_in || ''), t('keptInHelp'))}${locked ? h`<p class="mute">${t('carryBills')}</p>` : checkbox('carry', d.carry === 'yes', t(p.pay ? 'carryPay' : 'carry'))}${isNew ? '' : h`${checkbox('active', d.active !== 'no', t('active'))}<button type="button" class="link" data-act="drill" data-id="${e.name}" data-from="${p.start}" data-until="${p.end}">${t('seeTx')}</button>`}`,
   (f, bad) => {
     const name = f.name.trim(), target = parseAmount(f.target || 0), assigned = parseAmount(f.assigned || 0);
     if (!name) return bad('name', t('err_required')); if (nameTaken('Envelopes', name, e)) return bad('name', t('err_dup')); if (!(target >= 0)) return bad('target', t('err_amount')); if (Number.isNaN(assigned)) return bad('assigned', t('err_amount'));
-    const row = { group: f.group.trim(), kind: f.kind, target, carry: f.carry ? 'yes' : 'no', kept_in: f.kept_in, active: isNew || f.active ? 'yes' : 'no' };
+    const row = { group: f.group.trim(), kind: f.kind, target, carry: locked ? d.carry : f.carry ? 'yes' : 'no', kept_in: f.kept_in, active: isNew || f.active ? 'yes' : 'no' };
     if (isNew) return void save(s.store.add('Envelopes', { name, ...row, note: '' }));
     const jobs = [s.store.update('Envelopes', e, row)];
-    if (b ? b.assigned !== assigned : assigned) jobs.push(b ? s.store.update('Budget', b, { assigned }) : s.store.add('Budget', { month: month + '-01', envelope: e.name, assigned, note: '' }));
+    if (b ? b.assigned !== assigned : assigned) jobs.push(put(p, b, e.name, assigned));
     if (name !== e.name) jobs.push(s.store.rename('Envelopes', e, name));
     save(...jobs);
   });
+}
+/** Writes how much goes into an envelope for a period, in the Budget tab (by month) or the Pays tab (by pay). */
+function put(p, row, envelope, assigned) {
+  const tab = p.pay ? 'Pays' : 'Budget';
+  return row ? s.store.update(tab, row, { assigned }) : s.store.add(tab, { [p.pay ? 'payday' : 'month']: p.start, envelope, assigned, note: '' });
 }
 const OWING = ['credit card', 'line of credit', 'loan', 'mortgage'];
 const ownAccounts = (keep) => s.store.Accounts.filter((a) => (a.active !== 'no' && !OWING.includes(a.type)) || a.name === keep).map((a) => [a.name, a.name]);
@@ -280,7 +285,7 @@ const go = (page) => { if (location.hash === '#' + page) render(); else location
 const acts = {
   close: () => dlg.close(), 'dialog-delete': () => dlg._delete(),
   'new-tx': () => txForm(), 'edit-tx': (d) => txForm(byName('Transactions', d.id, 'id')), 'tx-type': (d) => showType(d.v), 'pick-env': (d) => { dlg.querySelector('[name=envelope]').value = d.v; },
-  'new-env': () => envForm(), 'edit-env': (d) => envForm(byName('Envelopes', d.id), s.page === 'envelopes' ? s.month : C.monthOf(C.todayIso())), 'new-acc': () => accForm(), 'edit-acc': (d) => accForm(byName('Accounts', d.id)),
+  'new-env': () => envForm(), 'edit-env': (d) => envForm(byName('Envelopes', d.id), s.page === 'envelopes' ? s.day : C.todayIso()), 'new-acc': () => accForm(), 'edit-acc': (d) => accForm(byName('Accounts', d.id)),
   'new-bill': () => billForm(), 'edit-bill': (d) => billForm(byName('Bills', d.id)), 'new-debt': () => debtForm(), 'edit-debt': (d) => debtForm(byName('Debts', d.id, 'account')), 'new-rule': () => ruleForm(), 'edit-rule': (d) => ruleForm(byName('Rules', d.id, 'contains')),
   pay: (d) => {
     const b = byName('Bills', d.id), due = b.next_due, next = C.nextDue(due, b.frequency), tx = { id: newId(), date: C.todayIso(), type: b.to_account ? 'transfer' : 'expense', account: b.account, to_account: b.to_account, payee: b.name, amount: b.amount, envelope: b.envelope, note: '', import_ref: '', updated_at: '' };
@@ -293,11 +298,21 @@ const acts = {
     save(s.store.add('Transactions', tx)); toast(t('sentToast', { a: money(tx.amount), b: x.account }), t('undo'), () => save(s.store.remove('Transactions', tx)));
   },
   fund: (d) => {
-    const have = new Set(s.store.Budget.filter((b) => C.monthOf(b.month) === d.v).map((b) => b.envelope)), rows = V.activeEnvelopes(s).filter((e) => e.target > 0 && !have.has(e.name)).map((e) => ({ month: d.v + '-01', envelope: e.name, assigned: e.target, note: '' }));
+    const p = V.periodAt(s, d.v), rows = V.activeEnvelopes(s).filter((e) => e.target > 0 && !V.putIn(s, p, e.name)).map((e) => ({ [p.pay ? 'payday' : 'month']: p.start, envelope: e.name, assigned: p.pay ? C.perPay(e.target, p.pay.frequency) : e.target, note: '' }));
     if (!rows.length) return go('envelopes');
-    save(s.store.add('Budget', rows)); toast(t('funded', { n: rows.length, m: monthName(d.v) }));
+    save(s.store.add(p.pay ? 'Pays' : 'Budget', rows)); toast(t(p.pay ? 'fundedPay' : 'funded', { n: rows.length, m: p.name, d: date(p.start) }));
   },
-  shift: (d) => { if (d.u === 'env') s.month = C.addMonths(s.month, Number(d.v)); else s.anchor = C.shiftPeriod(C.periodStart(s.anchor, s.unit, s.store.settings.week_starts), s.unit, Number(d.v)); render(); },
+  cover: (d) => {
+    const p = V.periodAt(s, d.v), short = V.envelopeRows(s, p).filter((e) => e.missing).map((e) => ({ name: e.name, was: e.assigned, to: C.round2(e.assigned + e.missing) })), set = (k) => save(...short.map((x) => put(p, V.putIn(s, p, x.name), x.name, x[k])));
+    set('to'); toast(t('covered', { n: short.length }), t('undo'), () => set('was'));
+  },
+  'env-by': (d) => {
+    if (d.v === 'month') { s.day = C.todayIso(); return save(s.store.setSetting('envelope_period', 'month')); }
+    const pay = V.payOf(s), v = s.store.settings; if (!pay) { payForm(); return toast(t('payFirst')); }
+    const jobs = [s.store.setSetting('envelope_period', 'pay')]; if (!v.start_pay_iso) { v.start_pay_iso = C.payPeriod(pay, C.todayIso()).start; jobs.push(s.store.setSetting('start_pay', isoToSerial(v.start_pay_iso))); }
+    s.day = C.todayIso(); save(...jobs); toast(t('followOn'), t('envelopes'), () => go('envelopes'));
+  },
+  shift: (d) => { if (d.u === 'env') { const p = V.periodAt(s, s.day); s.day = Number(d.v) > 0 ? p.end : C.addDays(p.start, -1); } else s.anchor = C.shiftPeriod(C.periodStart(s.anchor, s.unit, s.store.settings.week_starts), s.unit, Number(d.v)); render(); },
   unit: (d) => { s.unit = d.v; render(); }, period: (d) => { s.anchor = d.v; render(); },
   drill: (d) => { if (dlg.open) dlg.close(); s.filter = { ...noFilter(), envelope: d.id || '', q: d.q || '', from: d.from, until: d.until }; s.shown = 100; go('transactions'); },
   todo: () => { s.filter = { ...noFilter(), envelope: s.filter.envelope === '-' ? '' : '-' }; render(); }, clear: () => { s.filter = noFilter(); render(); }, 'show-more': () => { s.shown += 200; render(); },
@@ -357,7 +372,7 @@ const changes = {
   import: async (e) => {
     const file = e.files[0]; e.value = ''; if (!file) return;
     let plan; try { plan = s.store.planImport(JSON.parse(await file.text())); } catch { return toast(t('err_import')); }
-    const entries = Object.entries(plan.rows), n = entries.reduce((a, [, r]) => a + r.length, 0), names_ = { Transactions: 'transactions', Accounts: 'accounts', Envelopes: 'envelopes', Budget: 'budgetRows', Bills: 'nextPayments', Debts: 'debts', Rules: 'rules' };
+    const entries = Object.entries(plan.rows), n = entries.reduce((a, [, r]) => a + r.length, 0), names_ = { Transactions: 'transactions', Accounts: 'accounts', Envelopes: 'envelopes', Budget: 'budgetRows', Pays: 'payRows', Bills: 'nextPayments', Debts: 'debts', Rules: 'rules' };
     if (!n) return toast(t('importNone'));
     form(t('import'), h`<p>${t('importAsk')}</p><ul class="rows">${entries.map(([tab, r]) => h`<li class="acc"><span class="tx-who">${t(names_[tab])}</span><b class="amt">${r.length}</b></li>`)}</ul>${plan.skipped ? h`<p class="mute">${t('importSkip', { n: plan.skipped })}</p>` : ''}`, () => { busy(t('saving'), async () => { await s.store.runImport(plan); await enter(); toast(t('imported', { n })); }, s.view === 'wizard' ? 'wizard' : ''); }, { ok: t('doImport') });
   },
@@ -365,6 +380,7 @@ const changes = {
   setting: (e) => {
     const k = e.dataset.k; let v = e.value; if (e.dataset.num) { v = parseAmount(v); if (!(v >= 0)) { render(); return toast(t('err_amount')); } }
     if (k === 'start_month') { if (!v) return render(); s.store.settings.start_month_iso = v + '-01'; v = Math.round(Date.parse(v + '-01T00:00:00Z') / 864e5) + 25569; }
+    if (k === 'start_pay') { s.store.settings.start_pay_iso = v; v = isoToSerial(v); }
     save(s.store.setSetting(k, v));
   },
 };

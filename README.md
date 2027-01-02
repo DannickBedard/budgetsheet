@@ -98,6 +98,18 @@ The **Payday** page says what to do with each pay: what to send to which account
 
 Every pay fills each envelope with the same share of its monthly target (target × 12 ÷ pays per year). A pay counts for the month that holds the middle of the days it covers, so a pay on December 31 is January's money. Give yearly payments their own envelope: everyday spending from the same envelope would use up the money the page counts on. The **Pay plan** tab does the same calculation with formulas.
 
+### Envelopes by pay
+
+**Settings > Fill the envelopes** has two choices: every month, or every pay. Nothing changes until someone picks "Every pay". Then:
+
+- The Envelopes page shows the days one pay covers, from a payday to the day before the next one. A payday's spending belongs to the new pay.
+- **Fill with this pay** puts each envelope's share (target × 12 ÷ pays per year) in it. The amounts go in the **Pays** tab. The monthly amounts in **Budget** stay as they are, so switching back loses nothing.
+- An envelope with a payment always keeps what is left for the next pay. The others do it when "Keep what is left" is ticked.
+- When a payment comes before enough was put aside, a banner says how much is missing and can add it. That can assign more than the pay brings: lower another envelope, or use money already in the account.
+- The home page shows what is left for everyday spending until the next pay. Money in envelopes with payments is not part of it.
+
+The sheet does the same with formulas. The dates of the current period are in **Pay plan**, cells V2 to Y2.
+
 ## Budget for two
 
 **Settings > Budget for two** adds a partner's budget. It is a second Google Sheet with the same structure, so nothing changes in the first one. A switch then appears on every page: **Me**, the partner's name, and **Together**, which adds up both budgets.
